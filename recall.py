@@ -1,6 +1,7 @@
 """Provider-neutral client. Only the local review UI can change decision status."""
 import argparse
 import json
+import sys
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlencode
@@ -15,6 +16,11 @@ def main():
     for key in ["title", "body", "source"]:
         add.add_argument("--" + key, required=True)
     commands.add_parser("find").add_argument("query")
+    catalog = commands.add_parser("catalog", help="Discover definitions and supported primitives")
+    catalog.add_argument("--version", type=int)
+    commands.add_parser("items", help="List visible items").add_argument("--id")
+    for action in ("item", "link"):
+        commands.add_parser(action, help="Propose via a single JSON object on stdin")
     args = parser.parse_args()
     try:
         config = json.loads((args.data / "client.json").read_text(encoding="utf-8"))
@@ -24,16 +30,29 @@ def main():
         conn = HTTPConnection("127.0.0.1", port, timeout=5)
         headers = {"Authorization": "Bearer " + config["token"], "Content-Type": "application/json"}
         url = "/v1/decisions"
-        if args.action == "find":
+        protocol = 1 if args.action in ("find", "propose") else 2
+        if args.action in ("catalog", "items"):
+            query = {k: v for k, v in vars(args).items() if k in ("version", "id") and v is not None}
+            path = "/v2/" + args.action + ("?" + urlencode(query) if query else "")
+            conn.request("GET", path, headers=headers)
+        elif args.action in ("item", "link"):
+            body = sys.stdin.buffer.read(65537)
+            if not 0 < len(body) <= 65536:
+                parser.error("Provide one JSON proposal of at most 64 KiB on stdin.")
+            conn.request("POST", "/v2/" + args.action + "s", body, headers)
+        elif args.action == "find":
             conn.request("GET", url + "?" + urlencode({"q": args.query}), headers=headers)
         else:
             body = {k: vars(args)[k] for k in ("title", "kind", "body", "source")}
             conn.request("POST", url, json.dumps(body, ensure_ascii=False).encode(), headers)
         response = conn.getresponse()
         if response.status != 200:
-            parser.error(f"Service returned {response.status}. Check the input and restart if needed.")
+            hints = {400: "Check fields and supported types against the catalog.",
+                     401: "Check the current local credentials.", 403: "Operation unavailable for this role.",
+                     404: "Record unavailable.", 409: "Reload the catalog and records before retrying."}
+            parser.error(f"HTTP {response.status}. " + hints.get(response.status, "Memory unavailable."))
         result = json.loads(response.read())
-        if result["project"] != config["project"] or result["schema"] != 1:
+        if result["project"] != config["project"] or result["schema"] != protocol:
             parser.error("Unexpected workspace or protocol")
         print(json.dumps(result, indent=2, ensure_ascii=False))
     except (OSError, HTTPException, TypeError, KeyError, ValueError):

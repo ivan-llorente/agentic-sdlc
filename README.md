@@ -6,14 +6,41 @@ Usa --kind ADR, PDR o MD (valor inicial). La búsqueda exige todas las palabras 
 
 Ejecuta `python3 agentic-sdlc/test_flow.py` desde el directorio padre para probar el recorrido entre procesos.
 
-## Probar el recorrido completo
+## Vocabulario dinámico
 
-Prototipo para un único usuario local de confianza. Usa Python 3.11 o posterior en Linux o macOS. El servicio y el cliente usan la biblioteca estándar. Desde un directorio de trabajo nuevo, deja estos tres repositorios como hermanos.
+El cliente descubre los tipos del proyecto en cada invocación. Desde la raíz de este repositorio reemplaza RUTA por el directorio privado del servicio. Usa `catalog --version N` para consultar una definición anterior. En las consultas de vínculos comprueba `direction` y la procedencia de ambos extremos.
 
 ```sh
-git clone https://github.com/ivan-llorente/agentic-sdlc.git
-git clone https://github.com/ivan-llorente/agentic-sdlc-brain.git
-git clone https://github.com/ivan-llorente/agentic-sdlc-ui.git
+python3 recall.py --data RUTA catalog
+python3 recall.py --data RUTA items
+python3 recall.py --data RUTA items --id UUID
+python3 recall.py --data RUTA item < propuesta.json
+python3 recall.py --data RUTA link < vinculo.json
+```
+
+Ejemplos de entrada si se han publicado el concepto window y la relación limits. Sustituye la versión del catálogo, los identificadores y las revisiones por los obtenidos del servicio. El segundo ejemplo requiere que ambos extremos estén confirmados.
+
+```json
+{"version":3,"request_id":"ejemplo-1","type":"window","title":"Viernes","values":{"zone":"UTC"},"source":"Agenda v1"}
+```
+
+```json
+{"version":3,"request_id":"ejemplo-2","type":"limits","origin":{"id":"UUID_DECISION","revision":2},"target":{"id":"UUID_FICHA","revision":2},"source":"Acta v1"}
+```
+
+Ante una respuesta perdida, repetir la misma petición con la misma clave permite recuperar el recibo. Para una propuesta distinta usa otra clave. Si hay un conflicto, vuelve a leer antes de decidir. La revisión de propuestas y la publicación de tipos se hacen en el portal. El cliente de terminal carece de esas facultades. Ejecuta `python3 -B -m unittest -v` con los repositorios hermanos para probar el recorrido.
+
+## Probar el recorrido completo
+
+Prototipo para un único usuario local de confianza. Usa Python 3.11 o posterior en Linux o macOS. La terminal usa la biblioteca estándar. El servicio utiliza jsonschema en un entorno virtual. Desde un directorio de trabajo nuevo, deja estos tres repositorios como hermanos. Los comandos usan las ramas de prueba. Tras su integración se puede omitir la opción de rama en los tres repositorios.
+
+```sh
+git clone --branch codex/catalogo-v2 https://github.com/ivan-llorente/agentic-sdlc.git
+git clone --branch codex/catalogo-v2 https://github.com/ivan-llorente/agentic-sdlc-brain.git
+git clone --branch codex/catalogo-v2 https://github.com/ivan-llorente/agentic-sdlc-ui.git
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r agentic-sdlc-brain/requirements.txt
 python3 agentic-sdlc-brain/server.py --project laboratorio --data ./datos-lab
 ```
 
