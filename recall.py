@@ -9,16 +9,53 @@ from uuid import uuid4
 from urllib.parse import urlencode
 
 
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate key")
+    return result
+
+
+def proposal(args, parser):
+    keys = ("kind", "title", "body", "source")
+    if args.stdin:
+        if any(vars(args)[key] is not None for key in keys):
+            parser.error("Use --stdin or proposal fields, never both.")
+        try:
+            raw = sys.stdin.buffer.read(65537)
+            if not 0 < len(raw) <= 65536:
+                raise ValueError()
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+            if not isinstance(data, dict) or set(data) != set(keys):
+                raise ValueError()
+            if any(not isinstance(value, str) or not value.strip() for value in data.values()):
+                raise ValueError()
+            if data["kind"] not in ("ADR", "PDR", "MD"):
+                raise ValueError()
+        except (ValueError, RecursionError):
+            parser.error("Expected one UTF-8 JSON proposal with kind, title, body and source (up to 64 KiB).")
+    else:
+        if any(vars(args)[key] is None for key in ("title", "body", "source")):
+            parser.error("Provide --title, --body and --source or use --stdin.")
+        data = {key: vars(args)[key] for key in keys}
+        data["kind"] = args.kind or "MD"
+    data["request_id"] = args.request_id if args.request_id is not None else uuid4().hex
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", data["request_id"]):
+        parser.error("Invalid request id")
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, required=True, help="Local workspace directory")
     commands = parser.add_subparsers(dest="action", required=True)
     add = commands.add_parser("propose")
+    add.add_argument("--stdin", action="store_true", help="Read one proposal from stdin instead of argv")
     add.add_argument("--request-id", help="Reuse only for the same logical proposal")
     commands.add_parser("context", help="Resolve task subjects from JSON on stdin")
-    add.add_argument("--kind", choices=["ADR", "PDR", "MD"], default="MD")
+    add.add_argument("--kind", choices=["ADR", "PDR", "MD"])
     for key in ["title", "body", "source"]:
-        add.add_argument("--" + key, required=True)
+        add.add_argument("--" + key)
     commands.add_parser("find").add_argument("query")
     catalog = commands.add_parser("catalog", help="Discover definitions and supported primitives")
     catalog.add_argument("--version", type=int)
@@ -59,10 +96,7 @@ def main():
         elif args.action == "find":
             conn.request("GET", url + "?" + urlencode({"q": args.query}), headers=headers)
         else:
-            body = {k: vars(args)[k] for k in ("title", "kind", "body", "source")}
-            body["request_id"] = args.request_id if args.request_id is not None else uuid4().hex
-            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", body["request_id"]):
-                parser.error("Invalid request id")
+            body = proposal(args, parser)
             print("request_id:", body["request_id"], file=sys.stderr, flush=True)
             conn.request("POST", url, json.dumps(body, ensure_ascii=False).encode(), headers)
         response = conn.getresponse()

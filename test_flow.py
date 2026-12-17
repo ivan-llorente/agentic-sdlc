@@ -48,6 +48,32 @@ class RoundTrip(unittest.TestCase):
         conn.close()
         return res.status
 
+    def test_private_input_and_retry(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.start()
+        args = [sys.executable, "-B", HERE / "recall.py", "--data", self.data,
+                "propose", "--stdin", "--request-id", "one"]
+        data = dict(kind="PDR", title="Cambio", body="Contenido privado", source="Acta v1")
+        payload = json.dumps(data)
+        for raw, extra in [(payload, ["--kind", "MD"]), (payload, ["--body", "x"]),
+                           (payload[:-1] + ', "kind":"ADR"}', []), ("x" * 65537, []),
+                           (json.dumps(dict(data, state="confirmed")), []), ("[", [])]:
+            bad = subprocess.run(args + extra, input=raw, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertNotIn(data["body"], bad.stderr + bad.stdout)
+        for replayed in (False, True):
+            proc = subprocess.run(args, input=payload, capture_output=True, text=True, timeout=10, check=True)
+            self.assertNotIn(data["body"], proc.stdout + proc.stderr)
+            row = json.loads(proc.stdout)
+            self.assertEqual(row.get("replayed", False), replayed)
+            self.key = row["id"]
+        self.assertFalse(self.cli("find", "Cambio")["items"])
+        self.assertEqual(self.review(self.review_key, 1, "confirmed"), 200)
+        item, = self.cli("find", "Cambio")["items"]
+        self.assertEqual({key: item[key] for key in data}, data)
+
     def test_receipt_after_lost_response(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
