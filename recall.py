@@ -1,5 +1,6 @@
 """Provider-neutral client. Only the local review UI can change decision status."""
 import argparse
+import get_command
 import json
 import re
 import sys
@@ -53,6 +54,7 @@ def main():
     add = commands.add_parser("propose")
     add.add_argument("--stdin", action="store_true", help="Read one proposal from stdin instead of argv")
     add.add_argument("--request-id", help="Reuse only for the same logical proposal")
+    get_command.arguments(commands)
     commands.add_parser("context", help="Resolve task subjects from JSON on stdin")
     add.add_argument("--kind", choices=["ADR", "PDR", "MD"])
     for key in ["title", "body", "source"]:
@@ -60,6 +62,7 @@ def main():
     commands.add_parser("find").add_argument("query")
     catalog = commands.add_parser("catalog", help="Discover definitions and supported primitives")
     catalog.add_argument("--version", type=int)
+    catalog.add_argument("--keys", action="store_true", help="List declared keys and scopes")
     commands.add_parser("items", help="List visible items").add_argument("--id")
     commands.add_parser("locations", help="Read reviewed location history").add_argument("--id", required=True)
     for action in ("item", "move", "link"):
@@ -74,6 +77,8 @@ def main():
             raise ValueError()
         conn = HTTPConnection("127.0.0.1", port, timeout=5)
         headers = {"Authorization": "Bearer " + config["token"], "Content-Type": "application/json"}
+        if args.action == "get":
+            return get_command.run(args, conn, headers, config["project"], unique)
         url = "/v1/decisions"
         protocol = 1 if args.action in ("find", "propose") else 2
         if args.action in ("catalog", "items", "locations"):
@@ -120,10 +125,12 @@ def main():
             parser.error("Context changed. Discard and repeat the query.")
         if args.action == "propose":
             result["request_id"] = body["request_id"]
+        if args.action == "catalog" and args.keys:
+            result = get_command.key_catalog(result)
         print(json.dumps(result, indent=2, ensure_ascii=False))
     except (OSError, HTTPException, TypeError, KeyError, ValueError):
         parser.error("Memory unavailable. Check --data and the local server.")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

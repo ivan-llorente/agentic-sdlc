@@ -25,3 +25,13 @@ Usa `python3 recall.py --data RUTA` en la raíz del cliente con el directorio au
 Si se pide capturar una microdecisión, conserva elección, motivo y condición de retorno en la fuente autorizada. En un repositorio público incluye solo material publicable. Evita inventar una razón a partir de un diff. Con un perfil de proyecto autorizado, sigue el [procedimiento de captura](../../CAPTURE.md). Presenta primero la vista previa local. El envío requiere autorización para los campos y las rutas. Nunca confirmes propuestas con credenciales de revisión.
 
 Al consultar una conexión de cambio conjunto, verifica su descripción en el catálogo. Compartir un commit orienta la investigación. Para afirmar una dependencia o una obligación hace falta evidencia adicional. Si el mismo nombre aparece en otro ámbito, respeta el repositorio de la tarea. Ante un cambio de ruta comprueba identidad y procedencia antes de atribuirle el historial anterior.
+
+## Cuando la tarea identifica una ficha
+
+Antes de buscar por similitud de título, consulta `catalog --keys`. Si tienes la clave completa usa `get TIPO --key campo=texto` una vez por ficha, repitiendo el argumento para cada componente. Para valores tipados o sensibles usa `get TIPO --stdin` con el objeto de clave JSON desde una entrada protegida. Añade `--repo ID` solo en ámbito de repositorio. Usa el ID autorizado de la tarea. No deduzcas un repositorio a partir del directorio actual.
+
+- Producto puede aclarar un término con `get term --key code=borrador`. Contrasta la definición con la fuente del glosario.
+- Investigación puede comprobar la referencia de un estudio mediante su código, sin enviar entrevistas ni datos personales. Si carece de una ficha visible, deja la evidencia pendiente.
+- Ingeniería y QA pueden leer la misma ruta con `get route --repo acme/web --key method=GET --key pattern=/drafts` y usar su UUID en `context` para comprobar decisiones y dependencias.
+
+Son ejemplos sujetos al catálogo y a los permisos vigentes. El rol orienta qué verificar. No concede acceso. Con `found`, examina ámbito, revisión y fuente antes de citar. `not_found` deja la pregunta abierta. Si falla el servicio o el contrato, informa qué quedó sin verificar. No sustituyas automáticamente un fallo por una coincidencia textual.

@@ -72,3 +72,18 @@ python3 agentic-sdlc/recall.py --data ./datos-lab find referencia
 La primera consulta devuelve una lista vacía. En «Por revisar», actualiza, lee la propuesta y confirma. Repite la consulta desde otra terminal. Reinicia el servidor con el mismo directorio y repite. Para retirar el registro usa «Confirmadas» y «Retirar». La consulta siguiente debe quedar vacía. Al reiniciar cambia la URL de revisión.
 
 Usa un directorio privado nuevo por proyecto fuera de los repositorios. No compartas la URL, el historial de consola, la base ni client.json. Las credenciales de sesión son locales. No hay aislamiento frente a otros procesos con tu cuenta, acreditación individual, cifrado en disco ni autorización empresarial. No expongas el puerto ni uses datos sensibles. Retirar excluye de consultas futuras y conserva el historial local. No borra copias ya leídas. Confirmar una decisión no crea una norma.
+
+## Una ficha conocida
+
+Usa el mismo lector para cualquier tipo con clave declarada. Estos ejemplos suponen tipos publicados en el catálogo local.
+
+```sh
+python3 recall.py --data lab catalog --keys
+python3 recall.py --data lab get term --key code=borrador --text
+python3 recall.py --data lab get route --repo acme/web --key method=GET --key pattern=/drafts
+printf '%s\n' '{"number":17,"flag":false}' | python3 recall.py --data lab get sample --stdin
+```
+
+`--key` acepta texto exacto. Los componentes se nombran, incluso para una clave simple. Para claves tipadas o sensibles, elige `--stdin` y una fuente protegida sin historial. El límite es 64 KiB, incluido el cuerpo enviado. Solo se pide `--repo` para un tipo de repositorio. Usa su identificador autorizado. La lectura funciona sin Git. Puedes exigir el proyecto con `--project lab` antes de la operación.
+
+En `get`, la salida normal es JSON con `status` igual a `found` o `not_found` y salida 0. La segunda significa que no hay ficha visible para esa clave. Un fallo de transporte o del servicio devuelve 1. Un problema de uso, autorización, configuración o contrato devuelve 2. Consulta stderr para el diagnóstico. `--text` presenta un resumen para personas. Usa JSON para conservar identificadores y revisiones al automatizar.
