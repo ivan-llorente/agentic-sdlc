@@ -61,7 +61,8 @@ def main():
     catalog = commands.add_parser("catalog", help="Discover definitions and supported primitives")
     catalog.add_argument("--version", type=int)
     commands.add_parser("items", help="List visible items").add_argument("--id")
-    for action in ("item", "link"):
+    commands.add_parser("locations", help="Read reviewed location history").add_argument("--id", required=True)
+    for action in ("item", "move", "link"):
         commands.add_parser(action, help="Propose via a single JSON object on stdin")
     args = parser.parse_args()
     try:
@@ -75,11 +76,11 @@ def main():
         headers = {"Authorization": "Bearer " + config["token"], "Content-Type": "application/json"}
         url = "/v1/decisions"
         protocol = 1 if args.action in ("find", "propose") else 2
-        if args.action in ("catalog", "items"):
+        if args.action in ("catalog", "items", "locations"):
             query = {k: v for k, v in vars(args).items() if k in ("version", "id") and v is not None}
             path = "/v2/" + args.action + ("?" + urlencode(query) if query else "")
             conn.request("GET", path, headers=headers)
-        elif args.action in ("item", "link", "context"):
+        elif args.action in ("item", "move", "link", "context"):
             body = sys.stdin.buffer.read(65537)
             if not 0 < len(body) <= 65536:
                 parser.error("Provide one JSON object of at most 64 KiB on stdin.")
