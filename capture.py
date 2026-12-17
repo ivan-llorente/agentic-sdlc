@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -24,12 +25,18 @@ def read(stream):
 
 
 def local_commit(folder, repository, revision):
+    folder = Path(folder).resolve()
+    # Agent processes can inherit a different repository through GIT_DIR, hooks or worktrees.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     def git(*args):
         return subprocess.check_output(
             ["git", "--no-replace-objects", "-C", folder, *args],
-            stderr=subprocess.DEVNULL, timeout=10)
+            stderr=subprocess.DEVNULL, timeout=10, env=env)
 
     if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", revision):
+        raise ValueError()
+    root = Path(os.fsdecode(git("rev-parse", "--show-toplevel").removesuffix(b"\n")))
+    if root.resolve() != folder:
         raise ValueError()
     # Exclude merges and roots. Never read uncommitted changes or file contents.
     parents = git("rev-list", "--parents", "-1", revision).split()

@@ -10,7 +10,7 @@ Una persona revisora publica en el catálogo un concepto de archivo con dos prop
 {"project":"demo","repository":"org/repo","version":2,"concept":"file","repo_field":"repository","path_field":"path","relation":"changed_together"}
 ```
 
-Comprueba que la carpeta de Git corresponde a ese repositorio y que el directorio de datos corresponde al proyecto. El lector local usa el nombre de repositorio que declaraste. La configuración y la huella no acreditan identidad, procedencia ni permisos. El control de proyecto contrasta el nombre con la configuración del cliente local.
+Indica la raíz exacta de la copia de trabajo. El adaptador descarta las variables GIT_* heredadas y rechaza subdirectorios. Comprueba que la carpeta de Git corresponde a ese repositorio y que el directorio de datos corresponde al proyecto. El lector local usa el nombre de repositorio que declaraste. La configuración y la huella no acreditan identidad, procedencia ni permisos. El control de proyecto contrasta el nombre con la configuración del cliente local.
 
 ## Preparar el cambio
 

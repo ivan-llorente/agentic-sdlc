@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.request import Request, urlopen
 
 from capture import digest, local_commit, plan
@@ -59,7 +60,12 @@ class CaptureTest(unittest.TestCase):
             revision = git("rev-parse", "HEAD")
             file.write_text("uncommitted")
             (Path(repo) / "local").write_text("extra")
-            result = local_commit(repo, "org/repo", revision)
+            child = Path(repo) / "child"
+            child.mkdir()
+            with patch.dict("os.environ", {"GIT_DIR": str(child), "GIT_WORK_TREE": str(child)}):
+                result = local_commit(repo, "org/repo", revision)
+                with self.assertRaises(ValueError):
+                    local_commit(child, "org/repo", revision)
             self.assertEqual(plan(PROFILE, result)["paths"], ["main.txt"])
             self.assertNotIn("not sent", str(result))
             self.assertNotIn("uncommitted", str(result))
