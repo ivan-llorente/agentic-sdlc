@@ -48,6 +48,7 @@ def proposal(args, parser):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, required=True, help="Local workspace directory")
+    parser.add_argument("--project", help="Require this configured local workspace before sending")
     commands = parser.add_subparsers(dest="action", required=True)
     add = commands.add_parser("propose")
     add.add_argument("--stdin", action="store_true", help="Read one proposal from stdin instead of argv")
@@ -65,6 +66,8 @@ def main():
     args = parser.parse_args()
     try:
         config = json.loads((args.data / "client.json").read_text(encoding="utf-8"))
+        if args.project is not None and args.project != config["project"]:
+            parser.error("Unexpected workspace")
         port = int(config["port"])
         if not 0 < port < 65536:
             raise ValueError()

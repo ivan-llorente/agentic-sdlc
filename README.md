@@ -6,6 +6,12 @@ Usa --kind ADR, PDR o MD (valor inicial). La búsqueda exige todas las palabras 
 
 Ejecuta `python3 agentic-sdlc/test_flow.py` desde el directorio padre para probar el recorrido entre procesos.
 
+## Capturar durante el desarrollo
+
+El [adaptador de Git](CAPTURE.md) prepara una vista previa de la microdecisión y de los archivos de un cambio antes de proponerlos. No instala hooks ni requiere un proveedor de agentes concreto.
+
+Para enviar una propuesta desde un programa usa `python3 recall.py --data RUTA --project NOMBRE propose --stdin --request-id CLAVE`. La entrada admite un objeto JSON UTF-8 de hasta 64 KiB con cuatro campos de texto exactos, kind, title, body y source. La clave viaja fuera del documento. Los campos en argumentos y la entrada estándar son mutuamente excluyentes. Evita pasar el contenido a través de argumentos del proceso productor o dejarlo en trazas. Comprueba los permisos del directorio y de cualquier archivo de origen. El almacenamiento local conserva el texto.
+
 ## Empezar por la tarea
 
 Consulta `catalog` y toma datos verificables de lo que vas a modificar. Por ejemplo, si existe el tipo window del contrato del servicio, una persona que planifica mantenimiento en UTC puede consultar sin conocer el texto o la identidad de la decisión.
