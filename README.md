@@ -6,6 +6,18 @@ Usa --kind ADR, PDR o MD (valor inicial). La búsqueda exige todas las palabras 
 
 Ejecuta `python3 agentic-sdlc/test_flow.py` desde el directorio padre para probar el recorrido entre procesos.
 
+## Empezar por la tarea
+
+Consulta `catalog` y toma datos verificables de lo que vas a modificar. Por ejemplo, si existe el tipo window del contrato del servicio, una persona que planifica mantenimiento en UTC puede consultar sin conocer el texto o la identidad de la decisión.
+
+```sh
+printf '%s\n' '{"subjects":[{"type":"window","values":{"zone":"UTC"}}]}' | python3 recall.py --data RUTA context
+```
+
+La [skill recordar](skills/recordar/SKILL.md) explica cómo seleccionar, aclarar y citar. El cliente solicita primero una huella y vuelve a resolver antes de mostrar resultados. Requiere el servicio actualizado. Un error descarta el paquete. Conserva `find` para candidatos literales y distingue cobertura de certeza.
+
+Al proponer se escribe la clave en stderr antes de enviar. Para una respuesta perdida, comprueba el proyecto y usa `--request-id CLAVE` con el mismo contenido y canal en el servidor actualizado. Si falta la clave, el servidor es anterior o el recibo es histórico, pide a revisión que compruebe el estado. Evita repetir sin clave. La implementación anterior de v1 rechaza el campo adicional.
+
 ## Vocabulario dinámico
 
 El cliente descubre los tipos del proyecto en cada invocación. Desde la raíz de este repositorio reemplaza RUTA por el directorio privado del servicio. Usa `catalog --version N` para consultar una definición anterior. En las consultas de vínculos comprueba `direction` y la procedencia de ambos extremos.

@@ -48,6 +48,45 @@ class RoundTrip(unittest.TestCase):
         conn.close()
         return res.status
 
+    def test_receipt_after_lost_response(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.start()
+        headers = {"Authorization": "Bearer " + self.cfg["token"], "Content-Type": "application/json"}
+        payload = dict(request_id="logical", kind="MD", title="Cambio", body="A", source="Acta v1")
+        conn = HTTPConnection("127.0.0.1", self.cfg["port"], timeout=4)
+        conn.request("POST", "/v1/decisions", json.dumps(payload), headers)
+        # Discard the body and all information about the assigned identity.
+        lost = conn.getresponse()
+        self.assertEqual(lost.status, 200)
+        lost.close()
+        conn.close()
+        self.stop()
+        self.start()
+        args = ("propose", "--title", "Cambio", "--source", "Acta v1", "--request-id", "logical")
+        replay = self.cli(*args, "--body", "A")
+        self.assertTrue(replay["replayed"])
+        self.cli(*args, "--body", "B", fail=True)
+        other = self.cli("propose", "--title", "Cambio", "--source", "Acta v1", "--body", "B")
+        self.assertNotEqual(other["id"], replay["id"])
+        conn = HTTPConnection("127.0.0.1", self.cfg["port"], timeout=4)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/v1/decisions?state=pending",
+                     headers={"Authorization": "Bearer " + self.review_key})
+        pending = json.loads(conn.getresponse().read())["items"]
+        self.assertEqual(sorted(x["id"] for x in pending), sorted([other["id"], replay["id"]]))
+
+    def context(self, *subjects, failed=False):
+        result = subprocess.run([sys.executable, "-B", HERE / "recall.py", "--data", self.data, "context"],
+                                input=json.dumps({"subjects": subjects}), text=True, capture_output=True, timeout=12)
+        if failed:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)["results"]
+
     def test_new_process_after_restart(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -63,6 +102,7 @@ class RoundTrip(unittest.TestCase):
         old = self.review_key
         self.stop()
         self.cli("find", "referencia", fail=True)
+        self.context({"id": self.key}, failed=True)
         self.start()
         item, = self.cli("find", "referencia")["items"]
         self.assertEqual(item["id"], self.key)
@@ -126,7 +166,14 @@ class RoundTrip(unittest.TestCase):
         link = propose("link", dict(version=2, request_id="link", type=rel, source="Acta v1",
                                      origin=dict(id=self.key, revision=2), target=dict(id=key, revision=2)))
         self.assertEqual(self.cli("items", "--id", key)["links"], [])
+        selector = dict(type=kind, values={prop:"Área 3"})
+        self.assertEqual(self.context(selector)[0]["status"], "no_visible_links")
         confirm(link)
+        self.assertEqual(self.cli("find", "Norte")["items"], [])
+        found, unknown = self.context(selector, dict(type=kind, title="Sur"))
+        self.assertEqual(found["links"][0]["other"]["id"], self.key)
+        self.assertEqual(unknown, {"status": "unresolved"})
+        self.context(dict(type=kind, values={prop: False}), failed=True)
         self.assertEqual(self.cli("items", "--id", key)["links"][0]["other"]["body"], "Razón")
         self.assertEqual(self.cli("items", "--id", self.key)["links"][0]["other"]["id"], key)
         previous_key = self.review_key
