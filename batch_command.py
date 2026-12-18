@@ -66,7 +66,9 @@ def validate(result, request, project):
             or not isinstance(items, list) or not items or len(items) != len(request["items"])
             or datetime.fromisoformat(receipt["received_at"]).utcoffset() is None):
         raise ValueError()
-    seen = set()
+    # Receipts identify new proposals, never the existing records under review.
+    seen = {item["base"]["id"] for item in request["items"]
+            if isinstance(item, dict) and isinstance(item.get("base"), dict)}
     for pos, item in enumerate(items, 1):
         if (set(item) != {"position", "revision", "id"}
                 or type(item["position"]) is not int or item["position"] != pos

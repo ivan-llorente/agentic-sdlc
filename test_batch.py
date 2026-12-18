@@ -6,6 +6,7 @@ import json
 from threading import Thread
 import unittest
 from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 import test_lookup
 from batch_command import validate
@@ -28,7 +29,7 @@ class BatchClient(unittest.TestCase):
         self.cli = fixture.cli
         self.fixture = fixture
 
-    def test_disconnect_after_commit_and_concurrent_retries(self):
+    def retry_after_disconnect(self, payload):
         upstream = urlsplit(self.fixture.url).port
         captured = []
 
@@ -47,7 +48,6 @@ class BatchClient(unittest.TestCase):
 
         config_path = self.fixture.data / "client.json"
         original = config_path.read_text()
-        payload = json.dumps(request())
         with HTTPServer(("127.0.0.1", 0), DropResponse) as proxy:
             worker = Thread(target=proxy.handle_request, daemon=True)
             config_path.write_text(json.dumps(dict(json.loads(original), port=proxy.server_port)))
@@ -63,6 +63,10 @@ class BatchClient(unittest.TestCase):
         with ThreadPoolExecutor(2) as pool:
             outcomes = list(pool.map(lambda _: json.loads(self.cli("batch", data=payload)), range(2)))
         self.assertEqual(outcomes, [dict(first, replayed=True)] * 2)
+        return first
+
+    def test_disconnect_after_commit_and_concurrent_retries(self):
+        first = self.retry_after_disconnect(json.dumps(request()))
         self.assertEqual(json.loads(self.cli("items"))["items"], [])
         self.fixture.verify(first["receipt"]["items"][0])
         self.assertEqual(len(json.loads(self.cli("items"))["items"]), 1)
@@ -136,3 +140,54 @@ class BatchClient(unittest.TestCase):
         self.assertNotIn(item["id"], msg)
         current = json.loads(self.cli("get", "inventory", "--repo", "acme/web", "--single"))["item"]
         self.assertEqual((current["revision"], current["id"], current["source"]), (3, item["id"], "New report"))
+
+    def test_withdrawal_receipt_does_not_decide_or_reactivate(self):
+        self.assertTrue(json.loads(self.cli("catalog"))["capabilities"]["withdrawal_review"])
+        self.fixture.examples()
+        args = ("get", "route", "--key", "method=GET", "--key", "pattern=/drafts", "--repo", "acme/web")
+        active = json.loads(self.cli(*args))["item"]
+        base = dict(id=active["id"], revision=active["revision"])
+        withdrawal = dict(operation="withdraw", type=active["type"], key=active["key"], base=base,
+                          reason="Endpoint retired", source="API v4")
+        data = dict(request(), items=[withdrawal])
+        payload = json.dumps(data)
+        first = self.retry_after_disconnect(payload)
+        proposal, = first["receipt"]["items"]
+        self.assertNotEqual(proposal["id"], active["id"])
+        self.assertEqual(json.loads(self.cli(*args))["item"], active)
+        with self.assertRaises(ValueError):
+            validate(dict(first, receipt=dict(first["receipt"], items=[dict(proposal, id=active["id"])])), data, "lab")
+
+        # Only the separate reviewer fixture can apply the pending proposal.
+        pending = Request(self.fixture.url + "v2/pending", headers={"Authorization": "Bearer " + self.fixture.token})
+        with urlopen(pending, timeout=5) as response:
+            review, = json.load(response)["withdrawals"]
+        self.assertEqual(review["id"], proposal["id"])
+        self.fixture.review("review", id=proposal["id"], revision=proposal["revision"], version=2,
+                            base=base, state="withdrawn", impact=review["impact"])
+        self.assertEqual(json.loads(self.cli("batch", data=payload)), dict(first, replayed=True))
+        self.assertEqual(json.loads(self.cli(*args))["status"], "not_found")
+
+    def test_withdrawal_mixed_batch_redacts_errors_and_preserves_scope(self):
+        self.fixture.single_examples()
+        args = ("get", "inventory", "--single", "--repo", "acme/web")
+        active = json.loads(self.cli(*args))["item"]
+        base = dict(id=active["id"], revision=active["revision"])
+        withdrawal = dict(operation="withdraw", type="inventory", single=True, base=base,
+                          reason="Retired inventory", source="Change 3")
+        route = request()["items"][1]
+        for bad in (dict(withdrawal, reason="private@example.org"),
+                    dict(withdrawal, base=dict(base, revision=3)),
+                    dict(withdrawal, key={}), dict(withdrawal, state="withdrawn")):
+            data = dict(request(), items=[route, bad])
+            message = self.cli("batch", data=json.dumps(data), code=2)
+            self.assertIn("Elemento 2", message)
+            self.assertNotIn("private", message)
+            self.assertNotIn(active["id"], message)
+        other = dict(request(), repository="acme/mobile", items=[withdrawal])
+        self.assertIn("Elemento 1", self.cli("batch", data=json.dumps(other), code=2))
+        data = dict(request(), items=[route, withdrawal])
+        result = json.loads(self.cli("batch", data=json.dumps(data)))
+        self.assertFalse(result["replayed"])
+        self.assertEqual(len(result["receipt"]["items"]), 2)
+        self.assertEqual(json.loads(self.cli(*args))["item"], active)

@@ -56,7 +56,8 @@ def main():
     add.add_argument("--stdin", action="store_true", help="Read one proposal from stdin instead of argv")
     add.add_argument("--request-id", help="Reuse only for the same logical proposal")
     get_command.arguments(commands)
-    commands.add_parser("batch", help="Submit one JSON batch on stdin. Retain the body and request_id for retries.")
+    commands.add_parser("batch", help="Submit JSON proposals on stdin (create, change or request withdrawal). "
+                        "Retain the body and request_id for retries.")
     commands.add_parser("context", help="Resolve task subjects from JSON on stdin")
     add.add_argument("--kind", choices=["ADR", "PDR", "MD"])
     for key in ["title", "body", "source"]:

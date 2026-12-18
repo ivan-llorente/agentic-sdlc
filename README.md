@@ -118,10 +118,34 @@ Consulta `catalog` y comprueba la capacidad `batches`. Usa un fichero privado co
 python3 recall.py --data lab --project Laboratorio batch < lote.json
 ```
 
-Un lote admite altas de tipos con identidad declarada en un único ámbito, hasta 64 KiB. Omitir repositorio en organización. Trabajo y fecha de observación son opcionales. Evita secretos y datos personales. El actor lo determina el servicio. Cada propuesta se revisa individualmente. No se realizan sustituciones.
+Un lote admite propuestas sobre tipos con identidad declarada en un único ámbito, hasta 64 KiB. Incluye cada clave una sola vez. Un elemento inválido rechaza el lote completo. Omitir repositorio en organización. Trabajo y fecha de observación son opcionales. Evita secretos y datos personales. El actor lo determina el servicio. Cada propuesta se revisa individualmente. No se realizan sustituciones.
 
 Salida 0 devuelve JSON con `receipt` e indicador `replayed`. Guarda el recibo para conciliar, sin atribuirle vigencia. Salida 1 indica resultado desconocido. Repite el mismo envío con idéntico contenido y clave en el mismo proyecto y canal. Salida 2 indica rechazo, configuración incorrecta o conflicto. Revisa stderr, el catálogo y el recibo anterior antes de corregir. El índice del elemento empieza por 1.
 
 ### Cambiar una ficha con la misma clave
 
 Con la capacidad `content_review`, lee la ficha vigente mediante `get`. En el lote añade a cada elemento que quieras revisar `"base":{"id":"UUID de la ficha","revision":2}` con los datos leídos. Conserva tipo, ámbito y clave. Incluye todos los valores que deban quedar, pues omitir uno opcional propone eliminarlo. Envía con `batch` y una nueva intención. El recibo devuelve el identificador de propuesta. Hasta la confirmación humana, `get` devuelve el contenido anterior. Si la base ha cambiado, concilia con la versión vigente antes de formular otra propuesta. Ante un resultado desconocido repite el envío original sin modificarlo.
+
+### Proponer la retirada de una ficha
+
+Comprueba en `catalog` la capacidad `withdrawal_review`. Lee la ficha con `get` en su ámbito exacto. Contrasta la evidencia de retirada con su fuente. Una lectura incompleta o una ruta ausente en un escaneo no demuestran que la ruta haya desaparecido.
+
+Ejemplo ficticio de lote para `batch`. Sustituye la versión del catálogo, el UUID y la revisión por los que hayas comprobado. Usa una nueva intención y conserva el envío original.
+
+```json
+{
+  "version":2, "request_id":"retire-21", "repository":"acme/web",
+  "producer":"api-indexer", "source_revision":"b4d7c3",
+  "items":[{
+    "operation":"withdraw", "type":"route",
+    "key":{"method":"GET","pattern":"/drafts"},
+    "base":{"id":"a4ff19ac-383d-47ea-bea0-81dff9864004","revision":2},
+    "reason":"Se eliminó la ruta al consolidar el listado.",
+    "source":"Contrato de API, cambio 21"
+  }]
+}
+```
+
+Para una ficha única sustituye `key` por `"single":true`. Conserva el ámbito en el lote. Omite `repository` para tipos de organización. La propuesta requiere un motivo y una fuente, sin título ni valores nuevos.
+
+El recibo identifica la propuesta. La ficha sigue disponible hasta que una persona confirme la retirada en el portal. Descartar la propuesta conserva la ficha. Confirmarla excluye la ficha y sus citas incluso de las consultas históricas. Para volver a ocupar la clave hace falta otra alta. Repetir el envío original recupera el recibo sin reactivar la ficha. Si cambia la revisión o la clave adquiere otro titular, vuelve a comprobar la evidencia antes de proponer nada.
