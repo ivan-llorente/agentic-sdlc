@@ -215,3 +215,25 @@ Usa `--depth` de 1 a 3. Elige `in` para encontrar consumidores, `out` para segui
 En texto, cada bloque indica cómo se llegó a la conexión y conserva la orientación original. Si A requiere B, una lectura entrante desde B muestra «A requiere B» y el UUID de A para continuar mediante `items --id`. En JSON, `items` conserva las fichas por distancia mínima y `steps` las conexiones con su evidencia. Una cita pendiente o ambigua no da acceso a un destino. Dos citas del mismo trabajo dentro del mismo repositorio se pueden seguir en dos saltos con `both`. Compartir trabajo no implica dependencia dirigida.
 
 Salida 0 significa lectura verificada en ese alcance. Una lista sin conexiones visibles no descarta otros impactos. Salida 2 pide comprobar la consulta, catálogo, acceso o versión. Salida 1 indica fallo del servicio, respuesta no verificable o límite local. Los errores se comunican por stderr sin imprimir resultados parciales. Si se supera el límite de recorrido, reduce la profundidad o los campos. Si el proyecto supera el límite del índice de entradas, una consulta solo de salientes deja sin comprobar los consumidores. No la presentes como una verificación completa.
+
+### Selección por campos
+
+Comprueba en `catalog` la capacidad `find` y los identificadores de tu catálogo. Usa `find --stdin` para enviar una selección JSON UTF-8 de hasta 64 KiB. La búsqueda de decisiones por texto `find CONSULTA` conserva su contrato de v1. El modo estructurado requiere un servicio con `POST /v2/find`.
+
+Por ejemplo, si el tipo `service` declara varias rutas por nombre, localizar quién menciona una ruta incluso antes de que exista su ficha.
+
+```sh
+python3 recall.py --data lab --project Laboratorio find --stdin --text <<'JSON'
+{"types":["service"],"repositories":["norte"],"where":[{"field":"routes","holds":{"type":"route","name":"/drafts"}}]}
+JSON
+```
+
+Omite `--text` para obtener JSON, que incluye la consulta original. Protege la entrada y el resultado. `types` es obligatorio. Omitir `repositories` incluye también fichas de organización y sin clave. Cada lista admite de 1 a 128 identificadores distintos. Todas las condiciones de `where` deben cumplirse. Hasta 32, con un operador por campo en cada condición. Ejemplos de filtros que dependen del catálogo local.
+
+- `{"field":"active","is":false}` y `{"field":"active","is_not":true}` comparan valores conocidos respetando su tipo. Un valor ausente queda fuera de ambas comparaciones.
+- `{"field":"routes","set":true}` pide una o más declaraciones, `{"field":"routes","not_set":true}` pide ninguna. Ambos sirven también en propiedades escalares. El tipo tiene que declarar el campo.
+- `holds` busca un literal completo en una lista de referencias. Para buscar en cualquier campo usa `"about":{"type":"route"}`. Añade `"none":true` dentro de `about` para seleccionar quienes podrían declarar ese tipo y carecen de referencias a él. Añade `"literal":{"type":"route","name":"/drafts"}` para exigir una cita concreta. Con literal puedes incluir también quienes carecen de referencias a ese tipo usando `"or_none":true`.
+
+Por defecto se muestran hasta 20 resultados. Indica `"limit":50` para cambiarlo, entre 1 y 100. Si `more` es verdadero queda población sin mostrar. Aumenta el límite o acota los filtros. Los literales son declaraciones del origen. Comprueba el destino mediante `around UUID --direction out --text`. Revisa ámbito y contexto antes de distinguir homónimos. Una retirada del destino puede dejar la cita sin resolver.
+
+Salida 0 indica lectura verificada, incluso si no hay coincidencias visibles. Salida 2 pide revisar la entrada, los permisos o la compatibilidad del servicio. Salida 1 indica fallo de servicio o respuesta no verificable. Los errores se escriben en stderr sin resultados parciales por stdout.

@@ -41,16 +41,10 @@ def validate(result, project, subject):
         positions[row["field"]] = row["position"]
 
 
-def validate_pointer(item, row):
+def validate_declaration(item, row):
     mode = row["by"]
-    status = row["status"]
-    if (set(row) != {"field", "position", "by", "status", "direction", "literal", "repository", "context"}
-            | ({"target"} if status == "resolved" else set())
-            or mode not in ("name", "key", "work", "revision")
-            or status not in ("unresolved", "resolved", "ambiguous", "external")
-            or row["direction"] != "out" or row["repository"] not in (None, item["repository"])
-            or (status == "external") != (mode == "work")
-            or (status == "ambiguous" and mode != "name")
+    if (mode not in ("name", "key", "work", "revision")
+            or row["repository"] not in (None, item["repository"])
             or (mode == "work" and (row["repository"] != item["repository"] or row["context"]))
             or not text(row["field"]) or not version(row["position"])
             or row["position"] > 128
@@ -76,6 +70,20 @@ def validate_pointer(item, row):
               or (set(literal) == {"type", "key"} and isinstance(literal["key"], dict) and literal["key"]
                   and all(text(k) and component(v) for k, v in literal["key"].items()))):
         raise ValueError()
+
+
+def validate_pointer(item, row):
+    mode = row["by"]
+    status = row["status"]
+    if (set(row) != {"field", "position", "by", "status", "direction", "literal", "repository", "context"}
+            | ({"target"} if status == "resolved" else set())
+            or status not in ("unresolved", "resolved", "ambiguous", "external")
+            or row["direction"] != "out"
+            or (status == "external") != (mode == "work")
+            or (status == "ambiguous" and mode != "name")):
+        raise ValueError()
+    validate_declaration(item, row)
+    literal = row["literal"]
     if status == "resolved":
         target = row["target"]
         if (set(target) != {"id", "revision", "source", "changed"} or not identifier(target["id"])

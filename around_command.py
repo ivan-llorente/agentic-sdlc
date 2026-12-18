@@ -19,8 +19,8 @@ def arguments(commands):
     near.add_argument("--text", action="store_true", help="Evidence in blocks instead of JSON")
 
 
-def check_item(item, result):
-    expected = {"id", "title", "source", "version", "type", "revision", "distance"}
+def check_identity(item, version_limit, extra):
+    expected = {"id", "title", "source", "version", "type", "revision"} | extra
     if "key" in item:
         expected.update(("key", "repository"))
         if (not isinstance(item["key"], dict) or not all(text(k) and component(v) for k, v in item["key"].items())
@@ -32,8 +32,7 @@ def check_item(item, result):
                 or not all(text(item[k]) for k in ("producer", "source_revision", "repository"))):
             raise ValueError()
     if (set(item) != expected or not identifier(item["id"]) or not version(item["revision"])
-            or item["revision"] < 2 or not version(item["version"]) or item["version"] > result["version"]
-            or not counter(item["distance"]) or item["distance"] > result["depth"]
+            or item["revision"] < 2 or not version(item["version"]) or item["version"] > version_limit
             or not all(text(item[k]) for k in ("title", "source", "type"))):
         raise ValueError()
 
@@ -97,7 +96,9 @@ def validate(result, project, args):
         raise ValueError()
     items = {}
     for item in result["items"]:
-        check_item(item, result)
+        check_identity(item, result["version"], {"distance"})
+        if not counter(item["distance"]) or item["distance"] > result["depth"]:
+            raise ValueError()
         if item["id"] in items:
             raise ValueError()
         items[item["id"]] = item

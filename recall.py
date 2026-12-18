@@ -1,6 +1,7 @@
 """Provider-neutral client. Only the local review UI can change decision status."""
 import argparse
 import around_command
+import find_command
 import get_command
 import batch_command
 import readings_command
@@ -72,7 +73,10 @@ def main():
     add.add_argument("--kind", choices=["ADR", "PDR", "MD"])
     for key in ["title", "body", "source"]:
         add.add_argument("--" + key)
-    commands.add_parser("find").add_argument("query")
+    find = commands.add_parser("find", help="Find decisions by text or select visible items with --stdin")
+    find.add_argument("query", nargs="?", help="Decision text (v1)")
+    find.add_argument("--stdin", action="store_true", help="Read one structured JSON selection (v2)")
+    find.add_argument("--text", action="store_true", help="Display selected items in blocks with --stdin")
     catalog = commands.add_parser("catalog", help="Discover definitions and supported primitives")
     catalog.add_argument("--version", type=int)
     catalog.add_argument("--keys", action="store_true", help="List declared keys and scopes")
@@ -92,6 +96,11 @@ def main():
         if args.action == "snapshot":
             return readings_command.snapshot(conn, config["project"], unique)
         headers = {"Authorization": "Bearer " + config["token"], "Content-Type": "application/json"}
+        if args.action == "find":
+            if args.stdin and args.query is not None or not args.stdin and (args.query is None or args.text):
+                parser.error("Use find QUERY or find --stdin [--text].")
+            if args.stdin:
+                return find_command.run(args, conn, headers, config["project"], unique)
         if args.action == "around":
             return around_command.run(args, conn, headers, config["project"], unique)
         if args.action == "references":

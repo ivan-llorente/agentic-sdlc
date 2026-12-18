@@ -55,3 +55,7 @@ Cuando la tarea dependa de declaraciones de una ficha con `reading` y el catálo
 ## Impacto indirecto
 
 Si la tarea requiere localizar consumidores y el catálogo anuncia `around`, parte de una ficha visible inequívoca y sigue el [recorrido de impacto](../../README.md#impacto-entre-fichas). Conserva el sentido original y la fuente de cada paso. Indica proyecto, filtros, sentido y profundidad. Un trabajo citado en común permite encontrar otra ficha con `both` sin demostrar dependencia. Una respuesta vacía, una referencia sin resolver y una consulta incompleta tienen significados distintos. Ante un fallo o un límite deja abierta esa parte del análisis. La lectura no autoriza cambios.
+
+## Localizar fichas antes de recorrerlas
+
+Si desconoces los UUID y el catálogo ofrece `find`, usa [find --stdin](../../README.md#selección-por-campos) con tipos y filtros declarados. Conserva ámbito, revisión, fuente y contexto. Si `more` es verdadero, acota la selección antes de afirmar cobertura completa. `holds` y `about` identifican declaraciones. Verifica conexiones actuales con `around`. Diferencia una lectura vacía de una consulta fallida. Evita sustituir esta última por la búsqueda textual de decisiones.
