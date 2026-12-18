@@ -22,6 +22,12 @@ def concept(name, keys, extra=(), repo=False):
     return dict(id=name, label=name, description="Example", properties=props, identity=spec)
 
 
+def singleton(name, repo, origin):
+    entry = concept(name, (), repo=repo)
+    entry["identity"]["cardinality"] = "one"
+    return dict(entry, origin=origin)
+
+
 class LookupTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -37,6 +43,7 @@ class LookupTest(unittest.TestCase):
         self.review("catalog", version=1, source="setup", relations=[], concepts=[
             concept("term", (("code", "string"),), (("meaning", "string"),)),
             concept("route", (("method", "string"), ("pattern", "string")), repo=True),
+            singleton("inventory", True, "derived"), singleton("overview", False, "reported"),
             concept("sample", (("number", "integer"), ("flag", "boolean")))])
 
     def review(self, route, **data):
@@ -137,3 +144,39 @@ class LookupTest(unittest.TestCase):
                             repository=None, source="Example\nFake"))
         self.assertNotIn("\x1b", line)
         self.assertEqual(len(line.splitlines()), 3)
+
+    def single_examples(self):
+        self.verify(self.add("inventory", "Inventario", "Revisión 18", repo="acme/web"))
+        self.verify(self.add("overview", "Síntesis", "Informe de investigación"))
+
+    def test_explicit_single_by_scope(self):
+        keys = {k["type"]: k for k in json.loads(self.cli("catalog", "--keys"))["keys"]}
+        self.assertEqual(keys["inventory"]["origin"], "derived")
+        self.assertEqual(keys["inventory"]["cardinality"], "one")
+        self.assertEqual(keys["term"]["cardinality"], "many")
+        self.assertNotIn("origin", keys["term"])
+        self.single_examples()
+        summary = self.cli("get", "overview", "--single", "--text")
+        self.assertIn("Una ficha por organización · Origen declarado · reported", summary)
+        args = ["get", "inventory", "--single", "--repo"]
+        data = json.loads(self.cli(*args, "acme/web"))
+        self.assertEqual(data["item"]["cardinality"], "one")
+        self.assertEqual(data["item"]["key"], {})
+        self.assertEqual(json.loads(self.cli(*args, "other"))["status"], "not_found")
+
+    def test_no_implicit_single_or_scope(self):
+        for args in [("term", "--single"), ("inventory", "--single"),
+                     ("overview", "--single", "--repo", "a"), ("overview", "--stdin"),
+                     ("overview", "--single", "--key", "x=y"), ("overview",)]:
+            with self.subTest(args=args):
+                self.cli("get", *args, data="{}", code=2)
+
+    def test_single_requires_explicit_response(self):
+        class Fake:
+            def get(self, *args):
+                item = dict(id=str(uuid4()), revision=2, version=2, title="Term", source="Glossary",
+                            type="overview", owner="Product", practice="writing", scope="organization",
+                            state="confirmed", repository=None, key={}, values={})
+                return dict(schema=2, version=2, project="lab", item=item)
+        with self.assertRaises(ValueError):
+            lookup(Fake(), "lab", "overview", {}, None)

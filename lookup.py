@@ -20,6 +20,8 @@ def matches(fields, parts):
 def validate_item(item, version, kind, parts, repository):
     scope = "organization" if repository is None else "repository"
     if (not isinstance(item, dict) or item.get("type") != kind or item.get("state") != "confirmed"
+            or item.get("cardinality", "many") != ("many" if parts else "one")
+            or ("origin" in item and (not isinstance(item["origin"], str) or not item["origin"].strip()))
             or item.get("scope") != scope or "repository" not in item or item["repository"] != repository
             or not positive(item.get("revision")) or not positive(item.get("version")) or item["version"] > version
             or not matches(item.get("key"), parts) or item["key"].keys() != parts.keys()

@@ -35,3 +35,5 @@ Antes de buscar por similitud de título, consulta `catalog --keys`. Si tienes l
 - Ingeniería y QA pueden leer la misma ruta con `get route --repo acme/web --key method=GET --key pattern=/drafts` y usar su UUID en `context` para comprobar decisiones y dependencias.
 
 Son ejemplos sujetos al catálogo y a los permisos vigentes. El rol orienta qué verificar. No concede acceso. Con `found`, examina ámbito, revisión y fuente antes de citar. `not_found` deja la pregunta abierta. Si falla el servicio o el contrato, informa qué quedó sin verificar. No sustituyas automáticamente un fallo por una coincidencia textual.
+
+Si `catalog --keys` indica `cardinality: one`, consulta `get TIPO --single` con `--repo ID` cuando sea necesario. Mantén el tipo y ámbito exactos. Nunca deduzcas unicidad de una clave incompleta. Si falta el origen, déjalo sin declarar. El origen de tipo, incluida la etiqueta `norm`, no acredita aprobación humana ni activa una obligación. Una declaración de referencia por sí sola tampoco demuestra una conexión.

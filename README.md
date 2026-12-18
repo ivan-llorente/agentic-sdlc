@@ -87,3 +87,13 @@ printf '%s\n' '{"number":17,"flag":false}' | python3 recall.py --data lab get sa
 `--key` acepta texto exacto. Los componentes se nombran, incluso para una clave simple. Para claves tipadas o sensibles, elige `--stdin` y una fuente protegida sin historial. El límite es 64 KiB, incluido el cuerpo enviado. Solo se pide `--repo` para un tipo de repositorio. Usa su identificador autorizado. La lectura funciona sin Git. Puedes exigir el proyecto con `--project lab` antes de la operación.
 
 En `get`, la salida normal es JSON con `status` igual a `found` o `not_found` y salida 0. La segunda significa que no hay ficha visible para esa clave. Un fallo de transporte o del servicio devuelve 1. Un problema de uso, autorización, configuración o contrato devuelve 2. Consulta stderr para el diagnóstico. `--text` presenta un resumen para personas. Usa JSON para conservar identificadores y revisiones al automatizar.
+
+Si el catálogo muestra `cardinality: one`, el tipo identifica una sola ficha en cada ámbito. Se consulta con `--single` sin componentes de clave. En un tipo de repositorio el identificador de repositorio sigue siendo obligatorio. Los nombres de estos ejemplos dependen del catálogo publicado.
+
+```sh
+python3 recall.py --data lab catalog --keys
+python3 recall.py --data lab get inventory --repo acme/web --single --text
+python3 recall.py --data lab get overview --single
+```
+
+Para `many`, conservar las claves de texto o tipadas. No se puede omitir el selector ni introducir un objeto de clave vacío. Si aparece `origin`, indica el origen declarado del tipo. Consultar la fuente y el estado de la ficha antes de usarla. La etiqueta de origen no representa una autorización. El servidor debe anunciar `type_profiles` para las declaraciones ampliadas.
