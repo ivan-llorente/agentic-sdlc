@@ -27,7 +27,7 @@ def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _practice(profile, repository):
+def parse_practice(profile, repository):
     if (set(profile) != {"schema", "practice", "repository", "producer", "sources", "translator", "sends", "reads"}
             or type(profile["schema"]) is not int or profile["schema"] != 1
             or profile["translator"] != TRANSLATOR or profile["repository"] != repository
@@ -77,7 +77,7 @@ def prepare(root, profile, catalog, *, project, repository, revision, request_id
     stage = "profile"
     try:
         config = decode(profile, 65536)
-        p = _practice(config, repository)
+        p = parse_practice(config, repository)
         stage = "project and catalog"
         version = _version(decode(catalog, 4 * 1024 * 1024), p, project)
         stage = "intention and previous inventory"

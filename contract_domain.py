@@ -36,9 +36,10 @@ class Operation:
     path: str
 
     def __post_init__(self):
-        if self.method not in ("GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE"):
+        if type(self.method) is not str or self.method not in (
+                "GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE"):
             raise ValueError("unsupported operation")
-        if (not self.path.startswith("/") or not self.path.isprintable() or any(
+        if (type(self.path) is not str or not self.path.startswith("/") or not self.path.isprintable() or any(
                 c.isspace() or c in "?#\\" for c in self.path) or len(self.title) > 140
                 or not re.fullmatch(r"(?:[^{}]|\{[^{}/*]+\})+", self.path)):
             raise ValueError("invalid operation path")
@@ -55,24 +56,33 @@ class Document:
     operations: tuple[Operation, ...]
 
 
+def require_unambiguous(documents: tuple[Document, ...]):
+    """Apply the same operation identity within one document and across sources."""
+    found = set()
+    templates = {}
+    for doc in documents:
+        if type(doc) is not Document or type(doc.source) is not str or type(doc.operations) is not tuple:
+            raise ValueError("invalid document")
+        for op in doc.operations:
+            if type(op) is not Operation:
+                raise ValueError("invalid operation")
+            shape = re.sub(r"\{[^{}/*]+\}", "{}", op.path)
+            if templates.setdefault(shape, op.path) != op.path:
+                raise ValueError("ambiguous path templates")
+            if op in found:
+                raise ValueError("ambiguous operation")
+            found.add(op)
+
+
 @dataclass(frozen=True)
 class Inventory:
     practice: Practice
     documents: tuple[Document, ...]
 
     def __post_init__(self):
+        require_unambiguous(self.documents)
         if tuple(d.source for d in self.documents) != self.practice.sources:
             raise ValueError("incomplete inventory")
-        found = set()
-        templates = {}
-        for doc in self.documents:
-            for op in doc.operations:
-                shape = re.sub(r"\{[^{}/*]+\}", "{}", op.path)
-                if templates.setdefault(shape, op.path) != op.path:
-                    raise ValueError("ambiguous path templates")
-                if op in found:
-                    raise ValueError("ambiguous operation")
-                found.add(op)
 
     def require_reviewable(self, allow_empty):
         if type(allow_empty) is not bool or not allow_empty and any(not d.operations for d in self.documents):

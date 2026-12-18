@@ -295,3 +295,32 @@ Para la siguiente lectura pasa la generación del último recibo, un identificad
 - Solo operaciones directas en `paths` para JSON OpenAPI 3.0 y 3.1, con `info.title`, `info.version` y respuestas declaradas. Cada operación requiere al menos un estado 100–599, rango 1XX–5XX o `default`, con descripción o referencia literal. Requiere al menos una operación por ruta. Rechaza referencias de ruta, extensiones desconocidas del objeto de ruta, JSON con claves duplicadas, operaciones coincidentes y plantillas ambiguas. No descarga referencias ni valida el contrato OpenAPI completo. Los esquemas, servidores, callbacks y webhooks quedan fuera del inventario.
 - Si falta un archivo, falla una lectura, cambian las fuentes respecto al informe anterior o se excede un límite, la preparación lanza `ValueError` sin devolver lote. Mantén las fichas vigentes y revisa la fuente.
 - Un documento con `paths` vacío bloquea el lote entero incluso cuando los demás tienen operaciones. Puede indicar acceso parcial. Solo si se ha comprobado el vacío deliberado de **cada** documento afectado se puede repetir con `allow_empty=True`. Comprobar `empty_sources` antes de acreditar. El reemplazo retira todas las operaciones ausentes de ese conjunto, incluso la última.
+
+## Proponer el contrato de un servicio nuevo
+
+[contract_proposal](contract_proposal.py) permite revisar un documento antes de crear el repositorio. Usa el perfil externo del ejemplo anterior con `"sources": ["public.json"]`. Este recorrido cubre un solo archivo, con los mismos límites de perfil, documento y operaciones directas del traductor. Sin catálogo, Git ni red para proponer. No genera lotes.
+
+```python
+from contract_proposal import Mainline, Proposal, Review, Target, compare_main
+
+def proponer(perfil, contrato):
+    destino = Target("test", "drafting", "org/web", "public.json")
+    return Proposal(destino, "v1", "taller de diseño", perfil, contrato)
+
+def contrastar(propuesta, raiz_verificada, destino_verificado, commit, operador, revision=None):
+    principal = Mainline(destino_verificado, commit, operador)
+    return compare_main(propuesta, raiz_verificada, mainline=principal, review=revision)
+```
+
+Conserva y muestra a quien revisa el destino completo, la revisión, la procedencia y los bytes UTF-8 exactos de `profile` y `content`. Protege estos datos como información del proyecto. En `propuesta.design`, `document.operations` resume la superficie HTTP y `proposal_id` identifica toda la propuesta por SHA-256. Incluso un cambio de espacios en cualquiera de los documentos exige otra revisión.
+
+- Sin decisión, `propuesta.design.status(None)` devuelve `pending`. Solo tras una decisión humana explícita construye `Review(id_revisado, persona, "accepted")` o usa `"rejected"`. Conserva el identificador que vio la persona. Comprueba el vínculo con `propuesta.design.status(revision)`. Repetir la misma consulta da el mismo resultado. Una decisión ajena se rechaza con `ValueError`.
+- El operador de confianza acredita por separado el proyecto, servicio, repositorio, ruta, raíz Git local y commit exacto de su rama principal. El llamador verifica identidades, permisos, vigencia y procedencia de la decisión y de la acreditación. No derives la acreditación del borrador. Una huella identifica contenido y cualquiera puede calcularla. La biblioteca local carece de autenticación, historial persistente y seguimiento de ramas.
+- `contrastar` lee el archivo del commit mediante el lector Git anterior. Devuelve `status` de la revisión humana, `observed` con la evidencia, `missing` y `additional` con las diferencias. `same_operations` compara método y ruta. `same_document` compara la huella de todos los bytes. Una coincidencia tampoco prueba causalidad ni despliegue. Una lectura incompleta, vacía o incompatible impide comparar y lanza `ValueError`.
+- Para publicar hechos observados prepara **otra lectura** con `contract_producer.prepare` y el catálogo, inventario completo y autorización del productor. Nunca uses el borrador para completar lo ausente. El límite de 64 KiB del lote se comprueba al preparar esa lectura.
+
+Ejemplo reproducible con GET y POST de `/drafts`, Git efímero y el Brain hermano. La prueba simula a las personas y comprueba que la decisión no crea hechos y que solo llega la operación leída y autorizada.
+
+```sh
+python3 -B -m unittest -v test_contract_proposal
+```

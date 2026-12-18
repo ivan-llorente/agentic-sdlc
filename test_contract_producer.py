@@ -69,13 +69,16 @@ class GitFixture:
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name) / "service"
+        self.create_service()
+        self.catalog = dict(project="test", schema=2, version=2, concepts=[concept()],
+                            capabilities=dict(find=True, derived_readings=True))
+
+    def create_service(self):
         self.root.mkdir()
         self.git("init", "-q")
         self.git("config", "user.name", "Example")
         self.git("config", "user.email", "test@example.org")
         self.head = self.commit(spec(), spec("post", version="3.0.3"))
-        self.catalog = dict(project="test", schema=2, version=2, concepts=[concept()],
-                            capabilities=dict(find=True, derived_readings=True))
 
     def git(self, *args):
         return subprocess.check_output(["git", "-C", self.root, *args], text=True).strip()
@@ -185,6 +188,9 @@ class Documents(GitFixture, unittest.TestCase):
 class Consumption(GitFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
+        self.start_brain()
+
+    def start_brain(self):
         t = test_flow.RoundTrip()
         self.addCleanup(t.doCleanups)
         t.data = self.root.parent / "data"

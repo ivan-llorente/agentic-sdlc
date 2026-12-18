@@ -75,6 +75,12 @@ def operations(data):
     return tuple(result)
 
 
+def validate_source(source):
+    if (not 1 <= len(source) <= 140 or not source.isprintable() or "\\" in source
+            or any(c in ("", ".", "..", ".git") for c in source.split("/"))):
+        raise ValueError("invalid path")
+
+
 class PinnedContracts:
     """The operator provides a trusted local Git repository. Files are untrusted data."""
 
@@ -96,9 +102,7 @@ class PinnedContracts:
                 or self._git("cat-file", "-t", revision) != b"commit\n"
                 or self._git("rev-parse", "--verify", revision + "^{commit}").strip().decode() != revision):
             raise ValueError("expected exact commit")
-        if (not 1 <= len(source) <= 140 or not source.isprintable() or "\\" in source
-                or any(c in ("", ".", "..", ".git") for c in source.split("/"))):
-            raise ValueError("invalid path")
+        validate_source(source)
         entry = self._git("ls-tree", "-z", "--full-tree", revision, "--", source)
         meta, name = entry.split(b"\t", 1)
         mode, kind, oid = meta.split()
