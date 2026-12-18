@@ -18,6 +18,7 @@ REASONS = {
     "incomplete_key": "Clave incompleta",
     "invalid_key": "Clave no válida",
     "invalid_values": "Propiedades no admitidas por el catálogo",
+    "invalid_reference": "Revisa las referencias y sus declaraciones",
     "empty_batch": "Lote vacío",
     "invalid_work": "Trabajo de origen no válido",
     "invalid_time": "Fecha de observación no válida",

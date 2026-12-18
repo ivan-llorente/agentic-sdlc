@@ -185,3 +185,18 @@ Entrada JSON UTF-8 de hasta 64 KiB. No fragmentar el conjunto. Una ejecución re
 - Salida 0 devuelve el recibo de lectura con la generación resultante y el indicador `replayed`. Guarda el envío y el recibo en almacenamiento protegido. Una repetición recupera el recibo original si el envío sigue autorizado.
 - Salida 1 indica resultado desconocido. Repetir el envío íntegro con el mismo `request_id`. No avanzar la generación por suposición.
 - Salida 2 indica entrada inválida, falta de permiso, rechazo o conflicto. Revisar la causa antes de actuar. Ante conflicto, comprobar el catálogo y la lectura vigente. No forzar el reemplazo incrementando la generación.
+
+## Referencias de una lectura técnica
+
+Si el catálogo anuncia `reading_references`, un elemento de `snapshot` puede incluir `references` según los campos declarados en su tipo. Por ejemplo, para un campo `routes` de cardinalidad `many` que apunta a `route` por nombre, incluir `"references":{"routes":[{"type":"route","name":"/drafts"}]}` al mismo nivel que `values`. Incluirlo al verificar la huella y la audiencia del envío completo. El canal `batch` de propuestas humanas rechaza este atributo.
+
+Busca el UUID de una ficha con `reading` mediante `get` o `items`. Usa su identificador de ficha, no el de la lectura.
+
+```sh
+python3 recall.py --data lab --project Laboratorio references "$FICHA"
+python3 recall.py --data lab --project Laboratorio references "$FICHA" --text
+```
+
+La primera variante imprime JSON. La segunda conserva orden, contexto, literales y fuentes en bloques. Inspecciona un destino resuelto con `items --id UUID`. Repite la consulta tras recibir otras fuentes. Pendiente significa que falta un destino visible. Evita elegir entre homónimos. Una cita histórica conserva su UUID y revisión aunque se reutilice la clave. Trabajo externo identifica un sistema y una unidad de trabajo dentro del ámbito del origen.
+
+Una lectura correcta termina con código 0, incluso con referencias pendientes. El código 1 indica fallo de servicio o respuesta no verificable. El 2 pide comprobar la ficha, el acceso o la versión. Los fallos escriben en stderr.
