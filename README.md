@@ -121,3 +121,7 @@ python3 recall.py --data lab --project Laboratorio batch < lote.json
 Un lote admite altas de tipos con identidad declarada en un único ámbito, hasta 64 KiB. Omitir repositorio en organización. Trabajo y fecha de observación son opcionales. Evita secretos y datos personales. El actor lo determina el servicio. Cada propuesta se revisa individualmente. No se realizan sustituciones.
 
 Salida 0 devuelve JSON con `receipt` e indicador `replayed`. Guarda el recibo para conciliar, sin atribuirle vigencia. Salida 1 indica resultado desconocido. Repite el mismo envío con idéntico contenido y clave en el mismo proyecto y canal. Salida 2 indica rechazo, configuración incorrecta o conflicto. Revisa stderr, el catálogo y el recibo anterior antes de corregir. El índice del elemento empieza por 1.
+
+### Cambiar una ficha con la misma clave
+
+Con la capacidad `content_review`, lee la ficha vigente mediante `get`. En el lote añade a cada elemento que quieras revisar `"base":{"id":"UUID de la ficha","revision":2}` con los datos leídos. Conserva tipo, ámbito y clave. Incluye todos los valores que deban quedar, pues omitir uno opcional propone eliminarlo. Envía con `batch` y una nueva intención. El recibo devuelve el identificador de propuesta. Hasta la confirmación humana, `get` devuelve el contenido anterior. Si la base ha cambiado, concilia con la versión vigente antes de formular otra propuesta. Ante un resultado desconocido repite el envío original sin modificarlo.

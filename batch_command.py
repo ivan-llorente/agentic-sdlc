@@ -7,6 +7,8 @@ from uuid import UUID
 
 
 REASONS = {
+    "base_unavailable": "Revisa la clave, la vigencia y la ubicación de la ficha",
+    "invalid_base": "Identificador o revisión de partida no válidos",
     "invalid_item": "Campos de propuesta no admitidos",
     "invalid_text": "Texto no válido",
     "sensitive_data": "Posibles datos sensibles",

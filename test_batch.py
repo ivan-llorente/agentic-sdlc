@@ -119,3 +119,20 @@ class BatchClient(unittest.TestCase):
                     self.assertEqual(run(conn, {}, "lab", unique), 1)
                 self.assertEqual(out.getvalue(), "")
                 self.assertEqual(err.getvalue(), "Resultado desconocido. Repite el mismo envío con idéntico request_id.\n")
+
+    def test_change_and_stale_base(self):
+        item = json.loads(self.cli("batch", data=json.dumps(request())))["receipt"]["items"][0]
+        self.fixture.verify(item)
+        base = dict(id=item["id"], revision=2)
+        change = dict(request()["items"][0], base=base, source="New report")
+        data = dict(request(), request_id="revision", items=[change])
+        result = json.loads(self.cli("batch", data=json.dumps(data)))
+        proposed = result["receipt"]["items"][0]
+        self.assertNotEqual(proposed["id"], base["id"])
+        self.fixture.review("review", id=proposed["id"], revision=1, version=2, base=base, state="confirmed")
+        self.assertTrue(json.loads(self.cli("batch", data=json.dumps(data)))["replayed"])
+        msg = self.cli("batch", data=json.dumps(dict(data, request_id="outdated")), code=2)
+        self.assertIn("Elemento 1 · Revisa la clave", msg)
+        self.assertNotIn(item["id"], msg)
+        current = json.loads(self.cli("get", "inventory", "--repo", "acme/web", "--single"))["item"]
+        self.assertEqual((current["revision"], current["id"], current["source"]), (3, item["id"], "New report"))
