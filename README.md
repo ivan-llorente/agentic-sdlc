@@ -97,3 +97,27 @@ python3 recall.py --data lab get overview --single
 ```
 
 Para `many`, conservar las claves de texto o tipadas. No se puede omitir el selector ni introducir un objeto de clave vacío. Si aparece `origin`, indica el origen declarado del tipo. Consultar la fuente y el estado de la ficha antes de usarla. La etiqueta de origen no representa una autorización. El servidor debe anunciar `type_profiles` para las declaraciones ampliadas.
+
+## Enviar un lote para revisión
+
+Consulta `catalog` y comprueba la capacidad `batches`. Usa un fichero privado con la intención completa y conserva su `request_id`. Ejemplo para un catálogo v2 con inventario único por repositorio y rutas por método y patrón.
+
+```json
+{
+  "version":2, "request_id":"scan-18", "repository":"acme/web",
+  "producer":"api-indexer", "source_revision":"a81c92",
+  "observed_at":"2026-03-08T10:15:00Z", "work":{"system":"board","id":"T17"},
+  "items":[
+    {"type":"inventory","title":"Inventario de arquitectura","source":"Manifiesto","values":{"repo":"acme/web"}},
+    {"type":"route","title":"Borradores","source":"API","values":{"repo":"acme/web","method":"GET","pattern":"/drafts"}}
+  ]
+}
+```
+
+```sh
+python3 recall.py --data lab --project Laboratorio batch < lote.json
+```
+
+Un lote admite altas de tipos con identidad declarada en un único ámbito, hasta 64 KiB. Omitir repositorio en organización. Trabajo y fecha de observación son opcionales. Evita secretos y datos personales. El actor lo determina el servicio. Cada propuesta se revisa individualmente. No se realizan sustituciones.
+
+Salida 0 devuelve JSON con `receipt` e indicador `replayed`. Guarda el recibo para conciliar, sin atribuirle vigencia. Salida 1 indica resultado desconocido. Repite el mismo envío con idéntico contenido y clave en el mismo proyecto y canal. Salida 2 indica rechazo, configuración incorrecta o conflicto. Revisa stderr, el catálogo y el recibo anterior antes de corregir. El índice del elemento empieza por 1.

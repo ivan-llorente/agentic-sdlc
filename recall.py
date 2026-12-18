@@ -1,6 +1,7 @@
 """Provider-neutral client. Only the local review UI can change decision status."""
 import argparse
 import get_command
+import batch_command
 import json
 import re
 import sys
@@ -55,6 +56,7 @@ def main():
     add.add_argument("--stdin", action="store_true", help="Read one proposal from stdin instead of argv")
     add.add_argument("--request-id", help="Reuse only for the same logical proposal")
     get_command.arguments(commands)
+    commands.add_parser("batch", help="Submit one JSON batch on stdin. Retain the body and request_id for retries.")
     commands.add_parser("context", help="Resolve task subjects from JSON on stdin")
     add.add_argument("--kind", choices=["ADR", "PDR", "MD"])
     for key in ["title", "body", "source"]:
@@ -77,6 +79,8 @@ def main():
             raise ValueError()
         conn = HTTPConnection("127.0.0.1", port, timeout=5)
         headers = {"Authorization": "Bearer " + config["token"], "Content-Type": "application/json"}
+        if args.action == "batch":
+            return batch_command.run(conn, headers, config["project"], unique)
         if args.action == "get":
             return get_command.run(args, conn, headers, config["project"], unique)
         url = "/v1/decisions"
