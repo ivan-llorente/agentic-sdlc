@@ -44,6 +44,8 @@ def summary(item):
         return "Sin ficha visible para esa clave y ámbito."
     repo = item["repository"] or "organización"
     lines = [f'{item["title"]} · {item["type"]} · rev. {item["revision"]}', f'Ámbito · {repo}']
+    if isinstance(item.get("reading"), str):
+        lines.append("Lectura técnica · " + item["reading"])
     if item.get("cardinality") == "one":
         scope = "repositorio" if item["repository"] else "organización"
         lines.append(f"Una ficha por {scope} · Origen declarado · " + item.get("origin", "sin declarar"))

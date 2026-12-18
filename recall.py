@@ -2,6 +2,7 @@
 import argparse
 import get_command
 import batch_command
+import readings_command
 import json
 import re
 import sys
@@ -58,6 +59,9 @@ def main():
     get_command.arguments(commands)
     commands.add_parser("batch", help="Submit JSON proposals on stdin (create, change or request withdrawal). "
                         "Retain the body and request_id for retries.")
+    commands.add_parser("readings", help="List visible technical reads and known integrations")
+    commands.add_parser("snapshot", help="Submit one authorized, complete technical read on stdin. "
+                        "Requires SDLC_PRODUCER_TOKEN.")
     commands.add_parser("context", help="Resolve task subjects from JSON on stdin")
     add.add_argument("--kind", choices=["ADR", "PDR", "MD"])
     for key in ["title", "body", "source"]:
@@ -79,7 +83,11 @@ def main():
         if not 0 < port < 65536:
             raise ValueError()
         conn = HTTPConnection("127.0.0.1", port, timeout=5)
+        if args.action == "snapshot":
+            return readings_command.snapshot(conn, config["project"], unique)
         headers = {"Authorization": "Bearer " + config["token"], "Content-Type": "application/json"}
+        if args.action == "readings":
+            return readings_command.readings(conn, headers, config["project"], unique)
         if args.action == "batch":
             return batch_command.run(conn, headers, config["project"], unique)
         if args.action == "get":

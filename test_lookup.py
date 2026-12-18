@@ -132,7 +132,7 @@ class LookupTest(unittest.TestCase):
             reader.item = {k: v for k, v in valid.items() if k != field}
             with self.subTest(missing=field), self.assertRaises(ValueError):
                 read()
-        for change in [dict(scope="repository"), dict(repository="elsewhere"), dict(id="broken"),
+        for change in [dict(scope="repository"), dict(repository="elsewhere"), dict(id="broken"), dict(reading=str(uuid4())),
                        dict(values={"code": "B"}), dict(revision=True), dict(version=3), dict(source=" ")]:
             reader.item = dict(valid, **change)
             with self.subTest(change=change), self.assertRaises(ValueError):

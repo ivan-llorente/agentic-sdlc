@@ -149,3 +149,39 @@ Ejemplo ficticio de lote para `batch`. Sustituye la versión del catálogo, el U
 Para una ficha única sustituye `key` por `"single":true`. Conserva el ámbito en el lote. Omite `repository` para tipos de organización. La propuesta requiere un motivo y una fuente, sin título ni valores nuevos.
 
 El recibo identifica la propuesta. La ficha sigue disponible hasta que una persona confirme la retirada en el portal. Descartar la propuesta conserva la ficha. Confirmarla excluye la ficha y sus citas incluso de las consultas históricas. Para volver a ocupar la clave hace falta otra alta. Repetir el envío original recupera el recibo sin reactivar la ficha. Si cambia la revisión o la clave adquiere otro titular, vuelve a comprobar la evidencia antes de proponer nada.
+
+## Lecturas técnicas
+
+`python3 recall.py --data lab --project Laboratorio readings` devuelve con la credencial local las últimas lecturas completas visibles por repositorio, productor y tipo. `source_revision` identifica el código leído. `integrated` es la revisión integrada conocida para el repositorio o `null` si falta esa información. Una diferencia entre ambas exige comprobar qué cambió. No ordenes los identificadores como texto. Una lectura de un tipo no acredita la cobertura de otros conjuntos.
+
+En una ficha gestionada por lectura, `get --text` identifica su lectura técnica. Contrasta el identificador con `readings`. Si cambió entre ambas consultas, vuelve a leer antes de citar la ficha. Para corregirla, revisar la fuente con el productor responsable. Se necesita otra lectura completa autorizada.
+
+### Enviar una lectura completa
+
+Exclusivo del productor autorizado. `snapshot` sustituye todas las fichas del conjunto especificado por las que figuran en el envío. Las ausentes dejan de estar visibles. Incluso un conjunto de cero elementos tiene este efecto. Un fallo de acceso, una interrupción o una lectura parcial no justifican enviar un vacío.
+
+Ejemplo ficticio de primera lectura para un tipo `inventory` de origen `derived` con una ficha por repositorio. Usa las definiciones y la versión de tu catálogo. La generación de partida corresponde al último conjunto leído, inicialmente 0.
+
+```json
+{
+  "request_id": "read-01", "version": 2, "repository": "acme/web",
+  "producer": "indexer", "source_revision": "c1",
+  "snapshot": {"type": "inventory", "generation": 0, "count": 1, "complete": true},
+  "items": [
+    {"type": "inventory", "title": "Inventario", "source": "Informe de lectura",
+     "values": {"repo": "acme/web"}}
+  ]
+}
+```
+
+Antes de enviar, el operador verifica el informe de cobertura e instala en el servicio un permiso para la huella exacta del envío, el productor, el repositorio y el tipo. El operador inyecta la credencial dedicada en `SDLC_PRODUCER_TOKEN` solo en el proceso productor. Nunca ponerla en argumentos, JSON, historial de comandos ni código del proyecto. Usar únicamente el directorio de datos privado del servicio local de confianza. No utilizar el token de lectura o de revisión para esta operación.
+
+```sh
+python3 recall.py --data lab --project Laboratorio snapshot < lectura.json
+```
+
+Entrada JSON UTF-8 de hasta 64 KiB. No fragmentar el conjunto. Una ejecución realiza un solo intento.
+
+- Salida 0 devuelve el recibo de lectura con la generación resultante y el indicador `replayed`. Guarda el envío y el recibo en almacenamiento protegido. Una repetición recupera el recibo original si el envío sigue autorizado.
+- Salida 1 indica resultado desconocido. Repetir el envío íntegro con el mismo `request_id`. No avanzar la generación por suposición.
+- Salida 2 indica entrada inválida, falta de permiso, rechazo o conflicto. Revisar la causa antes de actuar. Ante conflicto, comprobar el catálogo y la lectura vigente. No forzar el reemplazo incrementando la generación.

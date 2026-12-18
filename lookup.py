@@ -30,6 +30,10 @@ def validate_item(item, version, kind, parts, repository):
     for field in ("id", "title", "source", "practice", "owner"):
         if not isinstance(item.get(field), str) or not item[field].strip():
             raise ValueError("missing provenance")
+    if "reading" in item and (not isinstance(item["reading"], str)
+                              or str(UUID(item["reading"])) != item["reading"]
+                              or scope != "repository" or item.get("origin") != "derived"):
+        raise ValueError("invalid technical provenance")
     if str(UUID(item["id"])) != item["id"]:
         raise ValueError("invalid identifier")
 
