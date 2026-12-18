@@ -35,48 +35,54 @@ def validate(result, project, subject):
         raise ValueError()
     positions = {}
     for row in rows:
-        mode = row["by"]
-        status = row["status"]
-        if (set(row) != {"field", "position", "by", "status", "direction", "literal", "repository", "context"}
-                | ({"target"} if status == "resolved" else set())
-                or mode not in ("name", "key", "work", "revision")
-                or status not in ("unresolved", "resolved", "ambiguous", "external")
-                or row["direction"] != "out" or row["repository"] not in (None, item["repository"])
-                or (status == "external") != (mode == "work")
-                or (status == "ambiguous" and mode != "name")
-                or (mode == "work" and (row["repository"] != item["repository"] or row["context"]))
-                or not text(row["field"]) or not version(row["position"])
-                or row["position"] != positions.get(row["field"], 0) + 1
-                or not isinstance(row["context"], dict)
-                or not all(text(k) and text(v) for k, v in row["context"].items())):
+        validate_pointer(item, row)
+        if row["position"] != positions.get(row["field"], 0) + 1:
             raise ValueError()
         positions[row["field"]] = row["position"]
-        literal = row["literal"]
-        if not isinstance(literal, dict):
+
+
+def validate_pointer(item, row):
+    mode = row["by"]
+    status = row["status"]
+    if (set(row) != {"field", "position", "by", "status", "direction", "literal", "repository", "context"}
+            | ({"target"} if status == "resolved" else set())
+            or mode not in ("name", "key", "work", "revision")
+            or status not in ("unresolved", "resolved", "ambiguous", "external")
+            or row["direction"] != "out" or row["repository"] not in (None, item["repository"])
+            or (status == "external") != (mode == "work")
+            or (status == "ambiguous" and mode != "name")
+            or (mode == "work" and (row["repository"] != item["repository"] or row["context"]))
+            or not text(row["field"]) or not version(row["position"])
+            or row["position"] > 128
+            or not isinstance(row["context"], dict)
+            or not all(text(k) and text(v) for k, v in row["context"].items())):
+        raise ValueError()
+    literal = row["literal"]
+    if not isinstance(literal, dict):
+        raise ValueError()
+    if mode == "work":
+        if set(literal) != {"system", "id"} or not all(text(v) for v in literal.values()):
             raise ValueError()
-        if mode == "work":
-            if set(literal) != {"system", "id"} or not all(text(v) for v in literal.values()):
-                raise ValueError()
-        elif not text(literal["type"]):
+    elif not text(literal["type"]):
+        raise ValueError()
+    elif mode == "name":
+        if set(literal) != {"type", "name"} or not text(literal["name"]):
             raise ValueError()
-        elif mode == "name":
-            if set(literal) != {"type", "name"} or not text(literal["name"]):
-                raise ValueError()
-        elif mode == "revision":
-            if (set(literal) != {"type", "id", "revision"} or not identifier(literal["id"])
-                    or not version(literal["revision"]) or literal["revision"] < 2):
-                raise ValueError()
-        elif not ((set(literal) == {"type", "single"} and literal["single"] is True)
-                  or (set(literal) == {"type", "key"} and isinstance(literal["key"], dict) and literal["key"]
-                      and all(text(k) and component(v) for k, v in literal["key"].items()))):
+    elif mode == "revision":
+        if (set(literal) != {"type", "id", "revision"} or not identifier(literal["id"])
+                or not version(literal["revision"]) or literal["revision"] < 2):
             raise ValueError()
-        if status == "resolved":
-            target = row["target"]
-            if (set(target) != {"id", "revision", "source", "changed"} or not identifier(target["id"])
-                    or not version(target["revision"]) or target["revision"] < 2
-                    or not text(target["source"]) or not stamp(target["changed"])
-                    or (mode == "revision" and any(literal[k] != target[k] for k in ("id", "revision")))):
-                raise ValueError()
+    elif not ((set(literal) == {"type", "single"} and literal["single"] is True)
+              or (set(literal) == {"type", "key"} and isinstance(literal["key"], dict) and literal["key"]
+                  and all(text(k) and component(v) for k, v in literal["key"].items()))):
+        raise ValueError()
+    if status == "resolved":
+        target = row["target"]
+        if (set(target) != {"id", "revision", "source", "changed"} or not identifier(target["id"])
+                or not version(target["revision"]) or target["revision"] < 2
+                or not text(target["source"]) or not stamp(target["changed"])
+                or (mode == "revision" and any(literal[k] != target[k] for k in ("id", "revision")))):
+            raise ValueError()
 
 
 def summary(result):

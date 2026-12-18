@@ -200,3 +200,18 @@ python3 recall.py --data lab --project Laboratorio references "$FICHA" --text
 La primera variante imprime JSON. La segunda conserva orden, contexto, literales y fuentes en bloques. Inspecciona un destino resuelto con `items --id UUID`. Repite la consulta tras recibir otras fuentes. Pendiente significa que falta un destino visible. Evita elegir entre homónimos. Una cita histórica conserva su UUID y revisión aunque se reutilice la clave. Trabajo externo identifica un sistema y una unidad de trabajo dentro del ámbito del origen.
 
 Una lectura correcta termina con código 0, incluso con referencias pendientes. El código 1 indica fallo de servicio o respuesta no verificable. El 2 pide comprobar la ficha, el acceso o la versión. Los fallos escriben en stderr.
+
+### Impacto entre fichas
+
+Si el catálogo incluye `capabilities.around`, parte de un UUID visible de ficha. La consulta de impacto es independiente de `context`. Por defecto entrega JSON, un salto, ambos sentidos y todos los campos.
+
+```sh
+python3 recall.py --data lab --project Laboratorio around "$FICHA"
+python3 recall.py --data lab --project Laboratorio around "$FICHA" --depth 2 --direction in --field depends --text
+```
+
+Usa `--depth` de 1 a 3. Elige `in` para encontrar consumidores, `out` para seguir salidas y `both` para combinar los dos sentidos. Repite `--field` con los tipos de vínculo o campos de referencia declarados en tu catálogo. Se aplican en todo el recorrido. El ejemplo requiere que exista `depends`.
+
+En texto, cada bloque indica cómo se llegó a la conexión y conserva la orientación original. Si A requiere B, una lectura entrante desde B muestra «A requiere B» y el UUID de A para continuar mediante `items --id`. En JSON, `items` conserva las fichas por distancia mínima y `steps` las conexiones con su evidencia. Una cita pendiente o ambigua no da acceso a un destino. Dos citas del mismo trabajo dentro del mismo repositorio se pueden seguir en dos saltos con `both`. Compartir trabajo no implica dependencia dirigida.
+
+Salida 0 significa lectura verificada en ese alcance. Una lista sin conexiones visibles no descarta otros impactos. Salida 2 pide comprobar la consulta, catálogo, acceso o versión. Salida 1 indica fallo del servicio, respuesta no verificable o límite local. Los errores se comunican por stderr sin imprimir resultados parciales. Si se supera el límite de recorrido, reduce la profundidad o los campos. Si el proyecto supera el límite del índice de entradas, una consulta solo de salientes deja sin comprobar los consumidores. No la presentes como una verificación completa.

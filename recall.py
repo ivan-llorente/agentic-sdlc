@@ -1,5 +1,6 @@
 """Provider-neutral client. Only the local review UI can change decision status."""
 import argparse
+import around_command
 import get_command
 import batch_command
 import readings_command
@@ -58,6 +59,7 @@ def main():
     add.add_argument("--stdin", action="store_true", help="Read one proposal from stdin instead of argv")
     add.add_argument("--request-id", help="Reuse only for the same logical proposal")
     get_command.arguments(commands)
+    around_command.arguments(commands)
     refs = commands.add_parser("references", help="Read outbound references of a technical observation")
     refs.add_argument("id", help="Visible item UUID")
     refs.add_argument("--text", action="store_true", help="Readable summary instead of JSON")
@@ -90,6 +92,8 @@ def main():
         if args.action == "snapshot":
             return readings_command.snapshot(conn, config["project"], unique)
         headers = {"Authorization": "Bearer " + config["token"], "Content-Type": "application/json"}
+        if args.action == "around":
+            return around_command.run(args, conn, headers, config["project"], unique)
         if args.action == "references":
             return references_command.run(args, conn, headers, config["project"], unique)
         if args.action == "readings":
