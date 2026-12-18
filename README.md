@@ -237,3 +237,61 @@ Omite `--text` para obtener JSON, que incluye la consulta original. Protege la e
 Por defecto se muestran hasta 20 resultados. Indica `"limit":50` para cambiarlo, entre 1 y 100. Si `more` es verdadero queda población sin mostrar. Aumenta el límite o acota los filtros. Los literales son declaraciones del origen. Comprueba el destino mediante `around UUID --direction out --text`. Revisa ámbito y contexto antes de distinguir homónimos. Una retirada del destino puede dejar la cita sin resolver.
 
 Salida 0 indica lectura verificada, incluso si no hay coincidencias visibles. Salida 2 pide revisar la entrada, los permisos o la compatibilidad del servicio. Salida 1 indica fallo de servicio o respuesta no verificable. Los errores se escriben en stderr sin resultados parciales por stdout.
+
+## Preparar una lectura desde contratos HTTP
+
+La biblioteca [contract_producer](contract_producer.py) obtiene operaciones declaradas en archivos OpenAPI JSON de un servicio existente. Funciona sin tocar su árbol de trabajo. El resultado representa pares de método y ruta encontrados en los contratos elegidos. El uso real, el despliegue y la integración en la rama principal exigen evidencia independiente.
+
+### Configuración del operador
+
+Usa un perfil externo controlado por el operador. Los archivos leídos no seleccionan código, permisos ni destinos. Un perfil de ejemplo para `org/web` es el siguiente.
+
+```json
+{
+  "schema": 1,
+  "practice": "interfaces",
+  "producer": "contracts",
+  "repository": "org/web",
+  "sources": ["public.json", "other.json"],
+  "translator": "openapi-json/1",
+  "sends": {"type": "route", "repository": "repo", "method": "method", "path": "path"},
+  "reads": {"type": "route", "limit": 1}
+}
+```
+
+El catálogo vigente de este ejemplo debe declarar `route` de origen `derived` con tres propiedades de texto obligatorias. La identidad tiene ámbito `repository`, campo de repositorio `repo`, práctica `interfaces` y clave compuesta por `method` y `path`. Adapta los nombres en el perfil a tu catálogo. El lector genera una consulta de ese tipo y repositorio con límite de 1 a 100.
+
+### Preparación y consumo
+
+Para repetir el ejemplo completo con un repositorio efímero, un catálogo de prueba, el servicio local y el cliente de lectura, coloca el Brain como repositorio hermano y ejecuta desde la raíz del cliente con Python 3.11 o posterior y Git disponible en la ruta del sistema.
+
+```sh
+python3 -B -m unittest -v test_contract_producer
+```
+
+La prueba [Consumption](test_contract_producer.py) prepara GET y POST de `/drafts`, simula la atestación del operador, envía el lote dos veces y consulta las fichas desde procesos independientes. Distingue lectura e integración y verifica que una segunda lectura incompleta deja intacta la anterior.
+
+En tu integración pasa los bytes UTF-8 del perfil y de la respuesta actual de `catalog`. Elige una raíz de trabajo local con administración Git de confianza y un commit de ese repositorio comprobado por el operador. Usa su identificador completo en minúsculas.
+
+```python
+from contract_producer import prepare
+
+def first_read(root, profile_bytes, catalog_bytes, commit):
+    return prepare(root, profile_bytes, catalog_bytes, project="test", repository="org/web",
+                   revision=commit, generation=0, request_id="first-read")
+```
+
+El resultado contiene tres documentos JSON en bytes.
+
+- `report` identifica perfil, proyecto, ámbito, inventario, revisión de código, versión del catálogo, generación de partida y huellas SHA-256 del perfil y del envío. Incluye recuento y huella por documento y enumera los documentos vacíos en `empty_sources`. Su cobertura se limita a ese inventario.
+- `snapshot` es el lote para [lectura completa](#enviar-una-lectura-completa). El operador contrasta inventario, revisión, cobertura y contenido exacto antes de instalar el permiso de ese envío. Enviar por la entrada estándar de `snapshot` solo tras recibir la autorización. Ante un resultado desconocido, repetir los mismos bytes y la misma intención. Proteger los tres documentos como datos del proyecto.
+- `query` va a la entrada estándar de [find --stdin](#selección-por-campos) en el cliente de consulta. Si devuelve `more`, quedan coincidencias fuera de la respuesta. Aumenta el límite o acota el filtro. La consulta puede incluir fichas de varios productores del mismo tipo y repositorio. Para atribuir una ficha a un envío comprueba que `reading` coincide con `receipt.id` y que `producer` y `source_revision` coinciden con los del recibo. Contrasta también el ámbito y la generación con `readings` para detectar lecturas posteriores. Dos productores de dos operaciones pueden dar cuatro coincidencias sin recorte. Atribuir las cuatro al mismo lote sería incorrecto.
+
+Para la siguiente lectura pasa la generación del último recibo, un identificador de petición nuevo y `previous_report` con los bytes del informe aceptado. El informe local permite detectar un cambio accidental de inventario o de correspondencia de campos. No acredita por sí solo la operación anterior. Contrástalo con el recibo, la autorización y la revisión vigente. Cambiar de inventario requiere reconciliar las retiradas potenciales con el operador.
+
+### Límites del traductor
+
+- Lee de 1 a 16 archivos regulares declarados, cada uno de hasta 1 MiB, en un solo commit. Rutas relativas literales de hasta 140 caracteres. Perfil de hasta 64 KiB, catálogo de hasta 4 MiB y lote completo de hasta 64 KiB. No fragmentar el lote.
+- Solo operaciones directas en `paths` para JSON OpenAPI 3.0 y 3.1, con `info.title`, `info.version` y respuestas declaradas. Cada operación requiere al menos un estado 100–599, rango 1XX–5XX o `default`, con descripción o referencia literal. Requiere al menos una operación por ruta. Rechaza referencias de ruta, extensiones desconocidas del objeto de ruta, JSON con claves duplicadas, operaciones coincidentes y plantillas ambiguas. No descarga referencias ni valida el contrato OpenAPI completo. Los esquemas, servidores, callbacks y webhooks quedan fuera del inventario.
+- Si falta un archivo, falla una lectura, cambian las fuentes respecto al informe anterior o se excede un límite, la preparación lanza `ValueError` sin devolver lote. Mantén las fichas vigentes y revisa la fuente.
+- Un documento con `paths` vacío bloquea el lote entero incluso cuando los demás tienen operaciones. Puede indicar acceso parcial. Solo si se ha comprobado el vacío deliberado de **cada** documento afectado se puede repetir con `allow_empty=True`. Comprobar `empty_sources` antes de acreditar. El reemplazo retira todas las operaciones ausentes de ese conjunto, incluso la última.
