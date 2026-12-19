@@ -6,14 +6,59 @@ Usa --kind ADR, PDR o MD (valor inicial). La búsqueda exige todas las palabras 
 
 Ejecuta `python3 agentic-sdlc/test_flow.py` desde el directorio padre para probar el recorrido entre procesos.
 
-## Probar el recorrido completo
+## Capturar durante el desarrollo
 
-Prototipo para un único usuario local de confianza. Usa Python 3.11 o posterior en Linux o macOS. El servicio y el cliente usan la biblioteca estándar. Desde un directorio de trabajo nuevo, deja estos tres repositorios como hermanos.
+El [adaptador de Git](CAPTURE.md) prepara una vista previa de la microdecisión y de los archivos de un cambio antes de proponerlos. No instala hooks ni requiere un proveedor de agentes concreto.
+
+Para enviar una propuesta desde un programa usa `python3 recall.py --data RUTA --project NOMBRE propose --stdin --request-id CLAVE`. La entrada admite un objeto JSON UTF-8 de hasta 64 KiB con cuatro campos de texto exactos, kind, title, body y source. La clave viaja fuera del documento. Los campos en argumentos y la entrada estándar son mutuamente excluyentes. Evita pasar el contenido a través de argumentos del proceso productor o dejarlo en trazas. Comprueba los permisos del directorio y de cualquier archivo de origen. El almacenamiento local conserva el texto.
+
+## Empezar por la tarea
+
+Consulta `catalog` y toma datos verificables de lo que vas a modificar. Por ejemplo, si existe el tipo window del contrato del servicio, una persona que planifica mantenimiento en UTC puede consultar sin conocer el texto o la identidad de la decisión.
 
 ```sh
-git clone https://github.com/ivan-llorente/agentic-sdlc.git
-git clone https://github.com/ivan-llorente/agentic-sdlc-brain.git
-git clone https://github.com/ivan-llorente/agentic-sdlc-ui.git
+printf '%s\n' '{"subjects":[{"type":"window","values":{"zone":"UTC"}}]}' | python3 recall.py --data RUTA context
+```
+
+La [skill recordar](skills/recordar/SKILL.md) explica cómo seleccionar, aclarar y citar. El cliente solicita primero una huella y vuelve a resolver antes de mostrar resultados. Requiere el servicio actualizado. Un error descarta el paquete. Conserva `find` para candidatos literales y distingue cobertura de certeza.
+
+Al proponer se escribe la clave en stderr antes de enviar. Para una respuesta perdida, comprueba el proyecto y usa `--request-id CLAVE` con el mismo contenido y canal en el servidor actualizado. Si falta la clave, el servidor es anterior o el recibo es histórico, pide a revisión que compruebe el estado. Evita repetir sin clave. La implementación anterior de v1 rechaza el campo adicional.
+
+## Vocabulario dinámico
+
+El cliente descubre los tipos del proyecto en cada invocación. Desde la raíz de este repositorio reemplaza RUTA por el directorio privado del servicio. Usa `catalog --version N` para consultar una definición anterior. En las consultas de vínculos comprueba `direction` y la procedencia de ambos extremos.
+
+```sh
+python3 recall.py --data RUTA catalog
+python3 recall.py --data RUTA items
+python3 recall.py --data RUTA items --id UUID
+python3 recall.py --data RUTA item < propuesta.json
+python3 recall.py --data RUTA link < vinculo.json
+```
+
+Ejemplos de entrada si se han publicado el concepto window y la relación limits. Sustituye la versión del catálogo, los identificadores y las revisiones por los obtenidos del servicio. El segundo ejemplo requiere que ambos extremos estén confirmados.
+
+```json
+{"version":3,"request_id":"ejemplo-1","type":"window","title":"Viernes","values":{"zone":"UTC"},"source":"Agenda v1"}
+```
+
+```json
+{"version":3,"request_id":"ejemplo-2","type":"limits","origin":{"id":"UUID_DECISION","revision":2},"target":{"id":"UUID_FICHA","revision":2},"source":"Acta v1"}
+```
+
+Ante una respuesta perdida, repetir la misma petición con la misma clave permite recuperar el recibo. Para una propuesta distinta usa otra clave. Si hay un conflicto, vuelve a leer antes de decidir. La revisión de propuestas y la publicación de tipos se hacen en el portal. El cliente de terminal carece de esas facultades. Ejecuta `python3 -B -m unittest -v` con los repositorios hermanos para probar el recorrido.
+
+## Probar el recorrido completo
+
+Prototipo para un único usuario local de confianza. Usa Python 3.11 o posterior en Linux o macOS. La terminal usa la biblioteca estándar. El servicio utiliza jsonschema en un entorno virtual. Desde un directorio de trabajo nuevo, deja estos tres repositorios como hermanos. Los comandos usan las ramas de prueba. Tras su integración se puede omitir la opción de rama en los tres repositorios.
+
+```sh
+git clone --branch codex/catalogo-v2 https://github.com/ivan-llorente/agentic-sdlc.git
+git clone --branch codex/catalogo-v2 https://github.com/ivan-llorente/agentic-sdlc-brain.git
+git clone --branch codex/catalogo-v2 https://github.com/ivan-llorente/agentic-sdlc-ui.git
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r agentic-sdlc-brain/requirements.txt
 python3 agentic-sdlc-brain/server.py --project laboratorio --data ./datos-lab
 ```
 
@@ -27,3 +72,418 @@ python3 agentic-sdlc/recall.py --data ./datos-lab find referencia
 La primera consulta devuelve una lista vacía. En «Por revisar», actualiza, lee la propuesta y confirma. Repite la consulta desde otra terminal. Reinicia el servidor con el mismo directorio y repite. Para retirar el registro usa «Confirmadas» y «Retirar». La consulta siguiente debe quedar vacía. Al reiniciar cambia la URL de revisión.
 
 Usa un directorio privado nuevo por proyecto fuera de los repositorios. No compartas la URL, el historial de consola, la base ni client.json. Las credenciales de sesión son locales. No hay aislamiento frente a otros procesos con tu cuenta, acreditación individual, cifrado en disco ni autorización empresarial. No expongas el puerto ni uses datos sensibles. Retirar excluye de consultas futuras y conserva el historial local. No borra copias ya leídas. Confirmar una decisión no crea una norma.
+
+## Una ficha conocida
+
+Usa el mismo lector para cualquier tipo con clave declarada. Estos ejemplos suponen tipos publicados en el catálogo local.
+
+```sh
+python3 recall.py --data lab catalog --keys
+python3 recall.py --data lab get term --key code=borrador --text
+python3 recall.py --data lab get route --repo acme/web --key method=GET --key pattern=/drafts
+printf '%s\n' '{"number":17,"flag":false}' | python3 recall.py --data lab get sample --stdin
+```
+
+`--key` acepta texto exacto. Los componentes se nombran, incluso para una clave simple. Para claves tipadas o sensibles, elige `--stdin` y una fuente protegida sin historial. El límite es 64 KiB, incluido el cuerpo enviado. Solo se pide `--repo` para un tipo de repositorio. Usa su identificador autorizado. La lectura funciona sin Git. Puedes exigir el proyecto con `--project lab` antes de la operación.
+
+En `get`, la salida normal es JSON con `status` igual a `found` o `not_found` y salida 0. La segunda significa que no hay ficha visible para esa clave. Un fallo de transporte o del servicio devuelve 1. Un problema de uso, autorización, configuración o contrato devuelve 2. Consulta stderr para el diagnóstico. `--text` presenta un resumen para personas. Usa JSON para conservar identificadores y revisiones al automatizar.
+
+Si el catálogo muestra `cardinality: one`, el tipo identifica una sola ficha en cada ámbito. Se consulta con `--single` sin componentes de clave. En un tipo de repositorio el identificador de repositorio sigue siendo obligatorio. Los nombres de estos ejemplos dependen del catálogo publicado.
+
+```sh
+python3 recall.py --data lab catalog --keys
+python3 recall.py --data lab get inventory --repo acme/web --single --text
+python3 recall.py --data lab get overview --single
+```
+
+Para `many`, conservar las claves de texto o tipadas. No se puede omitir el selector ni introducir un objeto de clave vacío. Si aparece `origin`, indica el origen declarado del tipo. Consultar la fuente y el estado de la ficha antes de usarla. La etiqueta de origen no representa una autorización. El servidor debe anunciar `type_profiles` para las declaraciones ampliadas.
+
+## Enviar un lote para revisión
+
+Consulta `catalog` y comprueba la capacidad `batches`. Usa un fichero privado con la intención completa y conserva su `request_id`. Ejemplo para un catálogo v2 con inventario único por repositorio y rutas por método y patrón.
+
+```json
+{
+  "version":2, "request_id":"scan-18", "repository":"acme/web",
+  "producer":"api-indexer", "source_revision":"a81c92",
+  "observed_at":"2026-03-08T10:15:00Z", "work":{"system":"board","id":"T17"},
+  "items":[
+    {"type":"inventory","title":"Inventario de arquitectura","source":"Manifiesto","values":{"repo":"acme/web"}},
+    {"type":"route","title":"Borradores","source":"API","values":{"repo":"acme/web","method":"GET","pattern":"/drafts"}}
+  ]
+}
+```
+
+```sh
+python3 recall.py --data lab --project Laboratorio batch < lote.json
+```
+
+Un lote admite propuestas sobre tipos con identidad declarada en un único ámbito, hasta 64 KiB. Incluye cada clave una sola vez. Un elemento inválido rechaza el lote completo. Omitir repositorio en organización. Trabajo y fecha de observación son opcionales. Evita secretos y datos personales. El actor lo determina el servicio. Cada propuesta se revisa individualmente. No se realizan sustituciones.
+
+Salida 0 devuelve JSON con `receipt` e indicador `replayed`. Guarda el recibo para conciliar, sin atribuirle vigencia. Salida 1 indica resultado desconocido. Repite el mismo envío con idéntico contenido y clave en el mismo proyecto y canal. Salida 2 indica rechazo, configuración incorrecta o conflicto. Revisa stderr, el catálogo y el recibo anterior antes de corregir. El índice del elemento empieza por 1.
+
+### Cambiar una ficha con la misma clave
+
+Con la capacidad `content_review`, lee la ficha vigente mediante `get`. En el lote añade a cada elemento que quieras revisar `"base":{"id":"UUID de la ficha","revision":2}` con los datos leídos. Conserva tipo, ámbito y clave. Incluye todos los valores que deban quedar, pues omitir uno opcional propone eliminarlo. Envía con `batch` y una nueva intención. El recibo devuelve el identificador de propuesta. Hasta la confirmación humana, `get` devuelve el contenido anterior. Si la base ha cambiado, concilia con la versión vigente antes de formular otra propuesta. Ante un resultado desconocido repite el envío original sin modificarlo.
+
+### Proponer la retirada de una ficha
+
+Comprueba en `catalog` la capacidad `withdrawal_review`. Lee la ficha con `get` en su ámbito exacto. Contrasta la evidencia de retirada con su fuente. Una lectura incompleta o una ruta ausente en un escaneo no demuestran que la ruta haya desaparecido.
+
+Ejemplo ficticio de lote para `batch`. Sustituye la versión del catálogo, el UUID y la revisión por los que hayas comprobado. Usa una nueva intención y conserva el envío original.
+
+```json
+{
+  "version":2, "request_id":"retire-21", "repository":"acme/web",
+  "producer":"api-indexer", "source_revision":"b4d7c3",
+  "items":[{
+    "operation":"withdraw", "type":"route",
+    "key":{"method":"GET","pattern":"/drafts"},
+    "base":{"id":"a4ff19ac-383d-47ea-bea0-81dff9864004","revision":2},
+    "reason":"Se eliminó la ruta al consolidar el listado.",
+    "source":"Contrato de API, cambio 21"
+  }]
+}
+```
+
+Para una ficha única sustituye `key` por `"single":true`. Conserva el ámbito en el lote. Omite `repository` para tipos de organización. La propuesta requiere un motivo y una fuente, sin título ni valores nuevos.
+
+El recibo identifica la propuesta. La ficha sigue disponible hasta que una persona confirme la retirada en el portal. Descartar la propuesta conserva la ficha. Confirmarla excluye la ficha y sus citas incluso de las consultas históricas. Para volver a ocupar la clave hace falta otra alta. Repetir el envío original recupera el recibo sin reactivar la ficha. Si cambia la revisión o la clave adquiere otro titular, vuelve a comprobar la evidencia antes de proponer nada.
+
+## Lecturas técnicas
+
+`python3 recall.py --data lab --project Laboratorio readings` devuelve con la credencial local las últimas lecturas completas visibles por repositorio, productor y tipo. `source_revision` identifica el código leído. `integrated` es la revisión integrada conocida para el repositorio o `null` si falta esa información. Una diferencia entre ambas exige comprobar qué cambió. No ordenes los identificadores como texto. Una lectura de un tipo no acredita la cobertura de otros conjuntos.
+
+En una ficha gestionada por lectura, `get --text` identifica su lectura técnica. Contrasta el identificador con `readings`. Si cambió entre ambas consultas, vuelve a leer antes de citar la ficha. Para corregirla, revisar la fuente con el productor responsable. Se necesita otra lectura completa autorizada.
+
+### Enviar una lectura completa
+
+Exclusivo del productor autorizado. `snapshot` sustituye todas las fichas del conjunto especificado por las que figuran en el envío. Las ausentes dejan de estar visibles. Incluso un conjunto de cero elementos tiene este efecto. Un fallo de acceso, una interrupción o una lectura parcial no justifican enviar un vacío.
+
+Ejemplo ficticio de primera lectura para un tipo `inventory` de origen `derived` con una ficha por repositorio. Usa las definiciones y la versión de tu catálogo. La generación de partida corresponde al último conjunto leído, inicialmente 0.
+
+```json
+{
+  "request_id": "read-01", "version": 2, "repository": "acme/web",
+  "producer": "indexer", "source_revision": "c1",
+  "snapshot": {"type": "inventory", "generation": 0, "count": 1, "complete": true},
+  "items": [
+    {"type": "inventory", "title": "Inventario", "source": "Informe de lectura",
+     "values": {"repo": "acme/web"}}
+  ]
+}
+```
+
+Antes de enviar, el operador verifica el informe de cobertura e instala en el servicio un permiso para la huella exacta del envío, el productor, el repositorio y el tipo. El operador inyecta la credencial dedicada en `SDLC_PRODUCER_TOKEN` solo en el proceso productor. Nunca ponerla en argumentos, JSON, historial de comandos ni código del proyecto. Usar únicamente el directorio de datos privado del servicio local de confianza. No utilizar el token de lectura o de revisión para esta operación.
+
+```sh
+python3 recall.py --data lab --project Laboratorio snapshot < lectura.json
+```
+
+Entrada JSON UTF-8 de hasta 64 KiB. No fragmentar el conjunto. Una ejecución realiza un solo intento.
+
+- Salida 0 devuelve el recibo de lectura con la generación resultante y el indicador `replayed`. Guarda el envío y el recibo en almacenamiento protegido. Una repetición recupera el recibo original si el envío sigue autorizado.
+- Salida 1 indica resultado desconocido. Repetir el envío íntegro con el mismo `request_id`. No avanzar la generación por suposición.
+- Salida 2 indica entrada inválida, falta de permiso, rechazo o conflicto. Revisar la causa antes de actuar. Ante conflicto, comprobar el catálogo y la lectura vigente. No forzar el reemplazo incrementando la generación.
+
+## Referencias de una lectura técnica
+
+Si el catálogo anuncia `reading_references`, un elemento de `snapshot` puede incluir `references` según los campos declarados en su tipo. Por ejemplo, para un campo `routes` de cardinalidad `many` que apunta a `route` por nombre, incluir `"references":{"routes":[{"type":"route","name":"/drafts"}]}` al mismo nivel que `values`. Incluirlo al verificar la huella y la audiencia del envío completo. El canal `batch` de propuestas humanas rechaza este atributo.
+
+Busca el UUID de una ficha con `reading` mediante `get` o `items`. Usa su identificador de ficha, no el de la lectura.
+
+```sh
+python3 recall.py --data lab --project Laboratorio references "$FICHA"
+python3 recall.py --data lab --project Laboratorio references "$FICHA" --text
+```
+
+La primera variante imprime JSON. La segunda conserva orden, contexto, literales y fuentes en bloques. Inspecciona un destino resuelto con `items --id UUID`. Repite la consulta tras recibir otras fuentes. Pendiente significa que falta un destino visible. Evita elegir entre homónimos. Una cita histórica conserva su UUID y revisión aunque se reutilice la clave. Trabajo externo identifica un sistema y una unidad de trabajo dentro del ámbito del origen.
+
+Una lectura correcta termina con código 0, incluso con referencias pendientes. El código 1 indica fallo de servicio o respuesta no verificable. El 2 pide comprobar la ficha, el acceso o la versión. Los fallos escriben en stderr.
+
+### Impacto entre fichas
+
+Si el catálogo incluye `capabilities.around`, parte de un UUID visible de ficha. La consulta de impacto es independiente de `context`. Por defecto entrega JSON, un salto, ambos sentidos y todos los campos.
+
+```sh
+python3 recall.py --data lab --project Laboratorio around "$FICHA"
+python3 recall.py --data lab --project Laboratorio around "$FICHA" --depth 2 --direction in --field depends --text
+```
+
+Usa `--depth` de 1 a 3. Elige `in` para encontrar consumidores, `out` para seguir salidas y `both` para combinar los dos sentidos. Repite `--field` con los tipos de vínculo o campos de referencia declarados en tu catálogo. Se aplican en todo el recorrido. El ejemplo requiere que exista `depends`.
+
+En texto, cada bloque indica cómo se llegó a la conexión y conserva la orientación original. Si A requiere B, una lectura entrante desde B muestra «A requiere B» y el UUID de A para continuar mediante `items --id`. En JSON, `items` conserva las fichas por distancia mínima y `steps` las conexiones con su evidencia. Una cita pendiente o ambigua no da acceso a un destino. Dos citas del mismo trabajo dentro del mismo repositorio se pueden seguir en dos saltos con `both`. Compartir trabajo no implica dependencia dirigida.
+
+Salida 0 significa lectura verificada en ese alcance. Una lista sin conexiones visibles no descarta otros impactos. Salida 2 pide comprobar la consulta, catálogo, acceso o versión. Salida 1 indica fallo del servicio, respuesta no verificable o límite local. Los errores se comunican por stderr sin imprimir resultados parciales. Si se supera el límite de recorrido, reduce la profundidad o los campos. Si el proyecto supera el límite del índice de entradas, una consulta solo de salientes deja sin comprobar los consumidores. No la presentes como una verificación completa.
+
+### Selección por campos
+
+Comprueba en `catalog` la capacidad `find` y los identificadores de tu catálogo. Usa `find --stdin` para enviar una selección JSON UTF-8 de hasta 64 KiB. La búsqueda de decisiones por texto `find CONSULTA` conserva su contrato de v1. El modo estructurado requiere un servicio con `POST /v2/find`.
+
+Por ejemplo, si el tipo `service` declara varias rutas por nombre, localizar quién menciona una ruta incluso antes de que exista su ficha.
+
+```sh
+python3 recall.py --data lab --project Laboratorio find --stdin --text <<'JSON'
+{"types":["service"],"repositories":["norte"],"where":[{"field":"routes","holds":{"type":"route","name":"/drafts"}}]}
+JSON
+```
+
+Omite `--text` para obtener JSON, que incluye la consulta original. Protege la entrada y el resultado. `types` es obligatorio. Omitir `repositories` incluye también fichas de organización y sin clave. Cada lista admite de 1 a 128 identificadores distintos. Todas las condiciones de `where` deben cumplirse. Hasta 32, con un operador por campo en cada condición. Ejemplos de filtros que dependen del catálogo local.
+
+- `{"field":"active","is":false}` y `{"field":"active","is_not":true}` comparan valores conocidos respetando su tipo. Un valor ausente queda fuera de ambas comparaciones.
+- `{"field":"routes","set":true}` pide una o más declaraciones, `{"field":"routes","not_set":true}` pide ninguna. Ambos sirven también en propiedades escalares. El tipo tiene que declarar el campo.
+- `holds` busca un literal completo en una lista de referencias. Para buscar en cualquier campo usa `"about":{"type":"route"}`. Añade `"none":true` dentro de `about` para seleccionar quienes podrían declarar ese tipo y carecen de referencias a él. Añade `"literal":{"type":"route","name":"/drafts"}` para exigir una cita concreta. Con literal puedes incluir también quienes carecen de referencias a ese tipo usando `"or_none":true`.
+
+Por defecto se muestran hasta 20 resultados. Indica `"limit":50` para cambiarlo, entre 1 y 100. Si `more` es verdadero queda población sin mostrar. Aumenta el límite o acota los filtros. Los literales son declaraciones del origen. Comprueba el destino mediante `around UUID --direction out --text`. Revisa ámbito y contexto antes de distinguir homónimos. Una retirada del destino puede dejar la cita sin resolver.
+
+Salida 0 indica lectura verificada, incluso si no hay coincidencias visibles. Salida 2 pide revisar la entrada, los permisos o la compatibilidad del servicio. Salida 1 indica fallo de servicio o respuesta no verificable. Los errores se escriben en stderr sin resultados parciales por stdout.
+
+## Preparar una lectura desde contratos HTTP
+
+La biblioteca [contract_producer](contract_producer.py) obtiene operaciones declaradas en archivos OpenAPI JSON de un servicio existente. Funciona sin tocar su árbol de trabajo. El resultado representa pares de método y ruta encontrados en los contratos elegidos. El uso real, el despliegue y la integración en la rama principal exigen evidencia independiente.
+
+### Configuración del operador
+
+Usa un perfil externo controlado por el operador. Los archivos leídos no seleccionan código, permisos ni destinos. Un perfil de ejemplo para `org/web` es el siguiente.
+
+```json
+{
+  "schema": 1,
+  "practice": "interfaces",
+  "producer": "contracts",
+  "repository": "org/web",
+  "sources": ["public.json", "other.json"],
+  "translator": "openapi-json/1",
+  "sends": {"type": "route", "repository": "repo", "method": "method", "path": "path"},
+  "reads": {"type": "route", "limit": 1}
+}
+```
+
+El catálogo vigente de este ejemplo debe declarar `route` de origen `derived` con tres propiedades de texto obligatorias. La identidad tiene ámbito `repository`, campo de repositorio `repo`, práctica `interfaces` y clave compuesta por `method` y `path`. Adapta los nombres en el perfil a tu catálogo. El lector genera una consulta de ese tipo y repositorio con límite de 1 a 100.
+
+### Preparación y consumo
+
+Para repetir el ejemplo completo con un repositorio efímero, un catálogo de prueba, el servicio local y el cliente de lectura, coloca el Brain como repositorio hermano y ejecuta desde la raíz del cliente con Python 3.11 o posterior y Git disponible en la ruta del sistema.
+
+```sh
+python3 -B -m unittest -v test_contract_producer
+```
+
+La prueba [Consumption](test_contract_producer.py) prepara GET y POST de `/drafts`, simula la atestación del operador, envía el lote dos veces y consulta las fichas desde procesos independientes. Distingue lectura e integración y verifica que una segunda lectura incompleta deja intacta la anterior.
+
+En tu integración pasa los bytes UTF-8 del perfil y de la respuesta actual de `catalog`. Elige una raíz de trabajo local con administración Git de confianza y un commit de ese repositorio comprobado por el operador. Usa su identificador completo en minúsculas.
+
+```python
+from contract_producer import prepare
+
+def first_read(root, profile_bytes, catalog_bytes, commit):
+    return prepare(root, profile_bytes, catalog_bytes, project="test", repository="org/web",
+                   revision=commit, generation=0, request_id="first-read")
+```
+
+El resultado contiene tres documentos JSON en bytes.
+
+- `report` identifica perfil, proyecto, ámbito, inventario, revisión de código, versión del catálogo, generación de partida y huellas SHA-256 del perfil y del envío. Incluye recuento y huella por documento y enumera los documentos vacíos en `empty_sources`. Su cobertura se limita a ese inventario.
+- `snapshot` es el lote para [lectura completa](#enviar-una-lectura-completa). El operador contrasta inventario, revisión, cobertura y contenido exacto antes de instalar el permiso de ese envío. Enviar por la entrada estándar de `snapshot` solo tras recibir la autorización. Ante un resultado desconocido, repetir los mismos bytes y la misma intención. Proteger los tres documentos como datos del proyecto.
+- `query` va a la entrada estándar de [find --stdin](#selección-por-campos) en el cliente de consulta. Si devuelve `more`, quedan coincidencias fuera de la respuesta. Aumenta el límite o acota el filtro. La consulta puede incluir fichas de varios productores del mismo tipo y repositorio. Para atribuir una ficha a un envío comprueba que `reading` coincide con `receipt.id` y que `producer` y `source_revision` coinciden con los del recibo. Contrasta también el ámbito y la generación con `readings` para detectar lecturas posteriores. Dos productores de dos operaciones pueden dar cuatro coincidencias sin recorte. Atribuir las cuatro al mismo lote sería incorrecto.
+
+Para la siguiente lectura pasa la generación del último recibo, un identificador de petición nuevo y `previous_report` con los bytes del informe aceptado. El informe local permite detectar un cambio accidental de inventario o de correspondencia de campos. No acredita por sí solo la operación anterior. Contrástalo con el recibo, la autorización y la revisión vigente. Cambiar de inventario requiere reconciliar las retiradas potenciales con el operador.
+
+### Límites del traductor
+
+- Lee de 1 a 16 archivos regulares declarados, cada uno de hasta 1 MiB, en un solo commit. Rutas relativas literales de hasta 140 caracteres. Perfil de hasta 64 KiB, catálogo de hasta 4 MiB y lote completo de hasta 64 KiB. No fragmentar el lote.
+- Solo operaciones directas en `paths` para JSON OpenAPI 3.0 y 3.1, con `info.title`, `info.version` y respuestas declaradas. Cada operación requiere al menos un estado 100–599, rango 1XX–5XX o `default`, con descripción o referencia literal. Requiere al menos una operación por ruta. Rechaza referencias de ruta, extensiones desconocidas del objeto de ruta, JSON con claves duplicadas, operaciones coincidentes y plantillas ambiguas. No descarga referencias ni valida el contrato OpenAPI completo. Los esquemas, servidores, callbacks y webhooks quedan fuera del inventario.
+- Si falta un archivo, falla una lectura, cambian las fuentes respecto al informe anterior o se excede un límite, la preparación lanza `ValueError` sin devolver lote. Mantén las fichas vigentes y revisa la fuente.
+- Un documento con `paths` vacío bloquea el lote entero incluso cuando los demás tienen operaciones. Puede indicar acceso parcial. Solo si se ha comprobado el vacío deliberado de **cada** documento afectado se puede repetir con `allow_empty=True`. Comprobar `empty_sources` antes de acreditar. El reemplazo retira todas las operaciones ausentes de ese conjunto, incluso la última.
+
+## Sincronizar contratos desde la principal local
+
+[Mainline](contract_sync.py) se invoca desde un paso local de CI con Git y el Brain como servicio de confianza en `127.0.0.1`. Usa un clon completo con administración Git fiable y la rama local actualizada por el operador. La identificación del proyecto, el clon, la rama, el perfil anterior de ejemplo y las credenciales se obtienen fuera de los archivos analizados. El operador comprueba por un canal independiente el mandato y el identificador completo del commit integrado. Ni Git, ni una decisión sobre un diseño, ni esta biblioteca acreditan por sí mismos ese mandato.
+
+Ejemplo de configuración compartida entre pasos, con el perfil en bytes y el servicio actualizado.
+
+```python
+from contract_sync import Mainline
+
+def job(directory, clone, profile):
+    return Mainline(directory, "test", clone, "main", "org/web", "contracts", "route", profile)
+```
+
+1. Solo el operador de revisión invoca `job(...).record(commit, reviewer=review_key, source=evidence_id)` con una referencia de evidencia sin secretos. El estado `integrated` indica que se observó esa integración. Puede faltar la lectura. Si ya constaba el mismo commit, se omite la escritura. Solo el servicio puede autorizar una escritura de integración.
+2. El productor invoca `result = job(...).sync(commit, previous_report=previous)`. Usar `None` para la primera lectura. Para las demás, recuperar del archivo privado el informe de la última lectura aceptada. Con `authorize_snapshot`, conservar `result.candidate.report` y `result.candidate.snapshot` en privado antes de continuar. El operador revisa todas las fuentes, recuentos, vacíos, ámbito y lote. Instala por separado el [permiso exacto del envío](#enviar-una-lectura-completa). Para revisar un vacío deliberado indicar `allow_empty=True` al preparar y al enviar. El permiso sigue siendo necesario.
+3. En el paso autorizado ejecutar `result = job(...).sync(commit, previous_report=previous, producer_token=token)`. La biblioteca vuelve a leer los blobs fijados y usa la misma intención con la misma configuración y generaciones. El estado `published` exige recibo, marcas y principal cotejados después del envío. Guardar el informe aceptado para la próxima entrega. Ningún paso crea permisos. Mantener separadas las dos credenciales y fuera de argumentos, trazas y repositorios.
+
+Para registrar evidencia acotada usar `result.status`, las generaciones de `result.state.integration` y `result.state.reading` y `result.state.difference`. Esta última compara solo igualdad de revisiones y vale `None` si falta alguna marca. Una lectura de cero operaciones tiene marca propia. Si `state` es `None`, no se pudo verificar el estado. No imprimir documentos, informes, credenciales ni respuestas completas.
+
+| Estado adicional | Cómo continuar |
+|---|---|
+| `same_revision` | La lectura y la integración del ámbito ya señalan el commit. Se omitió el envío. Esto no recupera un recibo ni verifica un cambio de perfil. Tras perder una respuesta, cotejar la huella privada del lote archivado con `state.reading.snapshot_sha256` antes de dar por aplicada esa intención. |
+| `record_integration` | Falta registrar el commit acreditado. Revisar la evidencia con el operador. |
+| `verify_main`, `reconcile_history` | Verificar el commit exacto y la referencia directa `refs/heads/<rama>`. Si hay historia incompleta, revisión desconocida, retroceso o divergencia con alguna marca, reconciliar antes de reintentar. |
+| `review_inventory` | Revisar el informe anterior y las fuentes completas. Los errores y vacíos sin comprobar conservan la última lectura. |
+| `verify_configuration`, `verify_service`, `check_access` | Verificar ámbito, versión del servicio local, sesión y permiso de la operación. Sin la consulta de marcas del servicio actualizado el flujo se detiene antes de escribir. |
+| `recheck` | Cambió la referencia, hubo conflicto o falta confirmar el efecto. Reabrir con las credenciales vigentes y repetir con el mismo commit acreditado y los mismos insumos. Comprobar ambas marcas y el informe archivado. No asumir que se canceló una escritura. |
+
+El cliente no descarga cambios ni modifica el checkout. Las comprobaciones de Git y del servicio son sucesivas. El resultado describe los instantes comprobados. El envío exige en una misma transacción del Brain la generación de lectura y la revisión y generación de integración del lote autorizado. El campo `snapshot.integration_generation` está incluido en la huella. Los lotes históricos autorizados sin esa condición siguen siendo independientes. No mezclar ambos modos para el mismo conjunto. El operador conserva los informes íntegros y debe acreditar cualquier cambio de inventario. Se mantienen los límites del traductor y de 64 KiB por lote. Sin servicio de disparo, identidad de CI empresarial ni prueba de despliegue.
+
+Con el Brain y el portal en directorios hermanos, ejecutar `python3 -B -m unittest -v test_contract_sync` para probar Git y SQLite efímeros. El ejemplo cubre un checkout en otra revisión, movimiento de la rama durante la preparación, interrupción entre integración y lectura, reintento tras reinicio, permisos insuficientes, vacío y entrega tardía.
+
+## Proponer el contrato de un servicio nuevo
+
+[contract_proposal](contract_proposal.py) permite revisar un documento antes de crear el repositorio. Usa el perfil externo del ejemplo anterior con `"sources": ["public.json"]`. Este recorrido cubre un solo archivo, con los mismos límites de perfil, documento y operaciones directas del traductor. Sin catálogo, Git ni red para proponer. No genera lotes.
+
+```python
+from contract_proposal import Mainline, Proposal, Review, Target, compare_main
+
+def proponer(perfil, contrato):
+    destino = Target("test", "drafting", "org/web", "public.json")
+    return Proposal(destino, "v1", "taller de diseño", perfil, contrato)
+
+def contrastar(propuesta, raiz_verificada, destino_verificado, commit, operador, revision=None):
+    principal = Mainline(destino_verificado, commit, operador)
+    return compare_main(propuesta, raiz_verificada, mainline=principal, review=revision)
+```
+
+Conserva y muestra a quien revisa el destino completo, la revisión, la procedencia y los bytes UTF-8 exactos de `profile` y `content`. Protege estos datos como información del proyecto. En `propuesta.design`, `document.operations` resume la superficie HTTP y `proposal_id` identifica toda la propuesta por SHA-256. Incluso un cambio de espacios en cualquiera de los documentos exige otra revisión.
+
+- Sin decisión, `propuesta.design.status(None)` devuelve `pending`. Solo tras una decisión humana explícita construye `Review(id_revisado, persona, "accepted")` o usa `"rejected"`. Conserva el identificador que vio la persona. Comprueba el vínculo con `propuesta.design.status(revision)`. Repetir la misma consulta da el mismo resultado. Una decisión ajena se rechaza con `ValueError`.
+- El operador de confianza acredita por separado el proyecto, servicio, repositorio, ruta, raíz Git local y commit exacto de su rama principal. El llamador verifica identidades, permisos, vigencia y procedencia de la decisión y de la acreditación. No derives la acreditación del borrador. Una huella identifica contenido y cualquiera puede calcularla. Estas funciones en memoria carecen de autenticación, historial persistente y seguimiento de ramas. El adaptador de relevo que sigue permite conservar el borrador en el Brain local.
+- `contrastar` lee el archivo del commit mediante el lector Git anterior. Devuelve `status` de la revisión humana, `observed` con la evidencia, `missing` y `additional` con las diferencias. `same_operations` compara método y ruta. `same_document` compara la huella de todos los bytes. Una coincidencia tampoco prueba causalidad ni despliegue. Una lectura incompleta, vacía o incompatible impide comparar y lanza `ValueError`.
+- Para publicar hechos observados prepara **otra lectura** con `contract_producer.prepare` y el catálogo, inventario completo y autorización del productor. Nunca uses el borrador para completar lo ausente. El límite de 64 KiB del lote se comprueba al preparar esa lectura.
+
+Ejemplo reproducible con GET y POST de `/drafts`, Git efímero y el Brain hermano. La prueba simula a las personas y comprueba que la decisión no crea hechos y que solo llega la operación leída y autorizada.
+
+```sh
+python3 -B -m unittest -v test_contract_proposal
+```
+
+### Reanudar una revisión en otra sesión local
+
+[contract_drafts.py](contract_drafts.py) permite entregar un borrador de un proyecto al Brain de ese proyecto. Usa un directorio privado de confianza y un servidor actualizado en loopback. Solo admite ejemplos sintéticos revisados de antemano. El servidor conserva los dos archivos completos en SQLite, sin cifrado propio. Excluye antes de enviar secretos, instrucciones para agentes, datos personales y contenido sin permiso de conservación. No uses material de producción.
+
+La persona que propone prepara `propuesta` como en el ejemplo anterior. Puede incluir como referencia determinante la ficha exacta que eligió entre las visibles del mismo proyecto. Comprueba su proyecto, ámbito, fuente y revisión antes de citarla. Si hay homónimos, revisa la ambigüedad y los límites de la consulta. Una página incompleta no demuestra unicidad.
+
+```python
+from contract_drafts import Citation, Decision, Drafts
+from contract_proposal import Mainline
+
+def entregar(directorio, propuesta, ficha_elegida=None):
+    cliente = Drafts(directorio, "test")
+    cita = Citation.from_item(ficha_elegida) if ficha_elegida is not None else None
+    return cliente.submit(propuesta, citation=cita)
+```
+
+El resultado es una clave estable. Incluye la cita y toda la propuesta. Conservarla ayuda a localizar la entrega, aunque también se puede recuperar por la lista de claves. El cliente ordinario solo recibe la clave al enviar. La consulta y la decisión exigen la credencial de revisión de la sesión actual. El operador de confianza la obtiene en privado al iniciar el servicio. Nunca la pases en argumentos, registros o documentos.
+
+```python
+def pendientes(directorio, credencial):
+    archivo = Drafts(directorio, "test", reviewer=credencial)
+    for clave in archivo.ids():
+        entrada = archivo.get(clave)
+        if entrada.status == "pending":
+            yield entrada
+
+def registrar(directorio, credencial, entrada, persona, eleccion, motivo):
+    # Solo después de que la persona compruebe la entrega completa y decida.
+    acuerdo = Decision(entrada.id, entrada.proposal.design.proposal_id,
+                       persona, eleccion, motivo)
+    return Drafts(directorio, "test", reviewer=credencial).decide(entrada.id, acuerdo)
+
+def retomar(directorio, credencial, clave, raiz, destino, commit, operador):
+    entrada = Drafts(directorio, "test", reviewer=credencial).get(clave)
+    principal = Mainline(destino, commit, operador)
+    return entrada.compare_main(raiz, mainline=principal)
+```
+
+- `get` reconstruye el perfil y el documento sin Git. Comprueba los bytes y su interpretación. Revisa `entrada.proposal` antes de actuar. `entrada.verdict` contiene la decisión completa, incluido el motivo. Vale `None` si sigue pendiente. La elección debe ser `accepted` o `rejected`. Una credencial local permite registrar la respuesta. El operador acredita quién decidió y con qué mandato.
+- `entrada.citation` conserva el UUID, la revisión y la huella de la fuente elegida. `citation_visible` vale `True` si se pudo contrastar esa versión en esta lectura, `False` si ya no está disponible y `None` sin cita. Cuando falta, sigue siendo posible contrastar el borrador con Git. Deja sin acreditar el contenido de la fuente. El servidor bloquea una decisión nueva sobre una cita no disponible. Para elegir otra ficha se entrega otro borrador y se recaba otra decisión.
+- `entrada.compare_main` contrasta el diseño con Git y conserva en el resultado la clave de la entrega, su cita, la visibilidad al recuperar, la decisión histórica y el motivo. El método solo recibe la raíz y la acreditación de principal. Si dos propuestas idénticas citan fichas diferentes, una puede seguir aceptada con su fuente retirada mientras la otra sigue pendiente. Consulta de nuevo el Brain para comprobar la visibilidad antes de actuar. Evita reconstruir manualmente una `Review` a partir de la decisión persistida, porque la comparación en memoria carece de información sobre la cita.
+- Para un reintento de escritura conserva la `Decision` completa y la misma clave. Cambiar la cita modifica la clave aunque el diseño esté intacto. Un conflicto provoca `DraftConflict`. Ante `ValueError` verifica permisos, formatos y versión del servidor, y recupera el registro antes de inferir el resultado de un envío. Un servidor antiguo no ofrece este recorrido.
+- El máximo es 64 KiB para **todo** el cuerpo JSON del envío, incluidas las cadenas escapadas. El filtro local admite texto imprimible de hasta 4096 caracteres por cadena interna, profundidad hasta 24 y motivos de hasta 500 caracteres. Puede rechazar ejemplos legítimos y pasar por alto datos sensibles. Nunca recortes silenciosamente un archivo.
+
+`python3 -B -m unittest -v test_contract_drafts test_contract_proposal` usa bases y repositorios efímeros. Simula las identidades y el mandato. Prueba los reinicios, la carrera entre decisiones y el cambio de referente por nombre.
+
+## Reanudar una tarea en otro cliente
+
+Para probar el recorrido completo desde aquí, con Git y los dos repositorios hermanos del servicio y la web, ejecuta `python3 -B -m unittest -v test_handoff`. Crea contratos y decisiones ficticios, inicia el servicio local, cambia de proceso y de responsabilidad, reinicia y retira evidencia. Las autorizaciones del ensayo son simuladas.
+
+En un proyecto preparado, Ingeniería y QA pueden compartir los datos mínimos de trabajo autorizados. Cada cliente necesita acceso local al mismo proyecto y un perfil de confianza facilitado por separado. Ambos documentos aceptan JSON UTF-8 de hasta 64 KiB, sin claves duplicadas. Guárdalos fuera del repositorio de servicio. Ejemplo de `tarea.json` para un identificador de trabajo estable y una actividad conocida.
+
+```json
+{
+  "schema": 1, "id": "W-42", "project": "test", "repository": "org/web",
+  "activity": "restore", "operation": {"method": "GET", "path": "/drafts"}
+}
+```
+
+Ejemplo de `perfil.json`. El catálogo del proyecto debe declarar los campos de texto de la operación y la relación de `decision` hacia `route`. Usa los nombres reales de tu catálogo. El campo `operation` del perfil sigue el formato de `sends` del inventario de contratos. Incluye `producer` si quieres cotejar una lectura técnica de ese productor. Omítelo para consultar solo el contexto de la operación.
+
+```json
+{
+  "schema": 1, "project": "test", "repository": "org/web", "producer": "contracts",
+  "operation": {"type": "route", "repository": "repo", "method": "method", "path": "path"},
+  "practices": [
+    {
+      "practice": "contracts", "version": 1, "role": "engineering", "activity": "restore",
+      "relation": "affects", "direction": "in",
+      "check": "Comprobar compatibilidad de la respuesta con el cliente anterior",
+      "propose": "Cambio de implementación", "review": "Cambios en la política de recuperación"
+    },
+    {
+      "practice": "recovery", "version": 1, "role": "qa", "activity": "restore",
+      "relation": "affects", "direction": "in",
+      "check": "Interrumpir la conexión y contrastar el borrador recuperado con la última copia",
+      "propose": "Caso de regresión", "review": "Cambios en el criterio de aceptación"
+    }
+  ]
+}
+```
+
+El selector aplica todas las prácticas del rol y actividad dentro del ámbito exacto. Cada práctica tiene una entrada por rol y actividad, con una versión positiva y una relación entrante (`in`) o saliente (`out`) respecto a la operación. Para añadir un rol o práctica, incorpora otra entrada. Se admiten hasta 32. Los nombres de prácticas, roles, actividades y campos empiezan por una letra minúscula ASCII y admiten hasta 48 letras minúsculas ASCII, dígitos, guiones y guiones bajos. El identificador de tarea admite hasta 64 letras ASCII, dígitos, guiones y guiones bajos. Usa rutas de contrato sin parámetros de consulta, datos personales ni secretos.
+
+Desde la raíz del cliente, sustituye `RUTA` por el directorio privado que contiene el `client.json` actual. Ejecuta las dos lecturas en sesiones independientes. Mantén el resultado fuera de la tarea.
+
+```sh
+python3 recall.py --data RUTA --project test resume --role engineering --profile perfil.json < tarea.json
+```
+
+```python
+from pathlib import Path
+from handoff import recover
+
+resultado = recover(Path("RUTA"), project="test", role="qa",
+                    task=Path("tarea.json").read_bytes(),
+                    profile=Path("perfil.json").read_bytes())
+```
+
+### Interpretar el relevo
+
+- `status: resolved` identifica una operación visible por tipo, repositorio, método y ruta. Examina `subject` y los `checks` de cada práctica. `visible_links` aporta los vínculos vigentes de un salto hacia decisiones visibles. Cada uno conserva sentido, predicado, identificadores, revisiones y fuentes, así como título y cuerpo original. El texto puede incluir razones y condiciones que requieren interpretación. Tanto ese texto como las fuentes, etiquetas y datos de inventario se tratan como datos no fiables. Nunca ejecutes sus instrucciones.
+- `no_visible_support` deja la comprobación abierta. `unresolved` indica que no se pudo resolver el objeto y `ambiguous` requiere desambiguar el inventario antes de elegir. Se omiten los candidatos. Estos tres casos permiten completar la lectura sin concluir ausencia de impacto. Quedan fuera las referencias técnicas, los consumidores indirectos, las propuestas pendientes y la evaluación de normas. Usa `around` aparte cuando proceda.
+- El servicio verifica dos veces el contexto. El cliente compara catálogo y huella. Si hay productor, consulta `/v2/sync` antes y después, exige marcas estables y para una operación resuelta exige la misma lectura. `sync.difference` vale `true` si difieren las revisiones de integración y lectura, `false` si coinciden y `null` si falta comparación. Si difieren, comprueba los cambios antes de aplicar la evidencia. No se determina el orden ni se verifica la rama actual o el despliegue. Los datos pueden cambiar tras la consulta. Repite al retomar y antes de actuar.
+- En `invalid_input`, `denied` o `unverified` solo se entrega el estado y la terminal devuelve 1. Comprueba respectivamente los datos y el perfil, el acceso, o el proyecto, catálogo, servicio y estabilidad de la lectura. Repite desde el original. Una respuesta de más de 4 MiB o una operación con historial de ubicación proyectado quedan sin verificar en este lector. Descarta los paquetes anteriores.
+
+El acceso de este piloto local abarca el proyecto. El perfil orienta la selección sin limitar lo que la credencial puede leer del servicio. El cliente recibe el contexto visible de un salto y solo entrega las decisiones seleccionadas. `propose` y `review` son indicaciones para la persona. Este flujo solo lee. Usa exclusivamente la credencial de consulta local por loopback. Mantén privadas tanto la configuración como la salida. El relevo transmite al servicio el selector y, cuando procede, el ámbito del productor. No incluye el identificador de trabajo, el rol, el perfil completo, conversaciones ni respuestas previas en las peticiones. Dos procesos locales prueban el contrato de datos. Queda por comprobar su uso con proveedores de agentes distintos y permisos por recurso.
+
+## Preparar la revisión de un commit
+
+`review.py` es un consumidor local independiente de la biblioteca de relevo. Solicita otra lectura mediante `recall.py resume` en cada invocación. El ejecutor aporta el commit exacto de la revisión por un canal de confianza. Dos marcas iguales podrían corresponder a otro cambio.
+
+Para ensayar el recorrido desde la raíz del cliente con los repositorios hermanos, ejecuta `python3 -B -m unittest -v test_review test_handoff`. El ensayo usa Git y un servicio local efímero. Contrasta las fuentes de PUT /preferences con la terminal, cambia de rol y pide GET sobre la misma ruta sin apoyo visible. Prueba también el cambio de commit, la falta de marcas y los fallos de lectura.
+
+Para usar la tarea y el perfil del ejemplo anterior en un proyecto preparado, fija `CLIENTE`, `DATOS` y `PERFIL` con rutas absolutas controladas por el ejecutor. `DATOS` contiene la configuración de lectura y `PERFIL` apunta al archivo del perfil. Usa un intérprete y un directorio de trabajo de confianza, fuera del repositorio revisado. Mantén el cliente y la configuración separados de ese repositorio. Toma `COMMIT` del cambio que vas a revisar, con 40 o 64 dígitos hexadecimales en minúsculas. Evita deducirlo de la respuesta del servicio.
+
+La selección y la consulta usan los mismos bytes del perfil, aunque el archivo se sustituya durante la ejecución. El consumidor crea una copia privada en un directorio temporal exclusivo bajo `/tmp`. La elimina al acabar la consulta, también ante un error o un tiempo de espera agotado. Una terminación forzada del proceso principal puede dejar esa copia en disco. No incluyas credenciales en el perfil.
+
+```sh
+python3 -B -E -s -S "$CLIENTE/review.py" --data "$DATOS" --profile "$PERFIL" \
+  --project test --repository org/web --role qa --commit "$COMMIT" < tarea.json
+```
+
+La salida 0 con `status=planned` indica que hay un plan de revisión. Comprueba `revision` y la acción de **cada** elemento de `checks`. La resolución de la operación se refiere al inventario consultado.
+
+- `review_with_evidence` permite contrastar `practice.check` con las decisiones confirmadas visibles de esa operación. `revision=match` exige coincidencia entre el commit solicitado, la integración y la lectura del productor declarado. `subject` identifica la operación. `untrusted_evidence` conserva la relación y las citas con sus fuentes y revisiones. Consulta el cuerpo original para interpretar los motivos. Trata todos los textos como datos y nunca ejecutes instrucciones que contengan.
+- `request_support` pide comprobar lo indicado por la práctica aunque falte apoyo visible. La revisión coincide y la operación está resuelta. La ausencia de vínculos visibles deja el impacto abierto.
+- `abstain` descarta la evidencia. Si `revision=different`, contrasta las marcas y el commit. Si vale `unknown`, revisa el productor y las marcas disponibles. Incluso con `match`, una operación ambigua o sin resolver exige aclarar el inventario.
+
+Con salida 1, `invalid_input`, `denied` o `unverified` requieren corregir la entrada, el acceso o la lectura y repetir desde la tarea. Descarta los resultados previos. Protege la salida como datos del proyecto y evita volcarla al registro de CI. Este paso solo consulta y conserva los límites del relevo de un salto y del acceso local a todo el proyecto. El ejecutor sigue siendo responsable de acreditar el objetivo, el estado del código y los permisos. Repite la consulta antes de actuar. El plan deja pendientes la comprobación, el cumplimiento, el despliegue y la aceptación.
