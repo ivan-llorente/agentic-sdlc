@@ -100,7 +100,7 @@ class Rules(unittest.TestCase):
                                  {"status": "invalid_input"})
 
 
-class Handoff(fixtures.GitFixture, unittest.TestCase):
+class HandoffFixture(fixtures.GitFixture):
     start_brain = fixtures.Consumption.start_brain
     post = fixtures.Consumption.post
     command = fixtures.Consumption.command
@@ -171,6 +171,8 @@ print(json.dumps(recover(Path(sys.argv[1]), project="test", role=sys.argv[2],
         self.assertNotIn(self.t.cfg["token"].encode(), result.stdout)
         return json.loads(result.stdout)
 
+
+class Handoff(HandoffFixture, unittest.TestCase):
     def test_two_processes_restart_new_role_and_withdrawal(self):
         self.publish()
         self.declare()

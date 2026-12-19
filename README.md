@@ -464,3 +464,26 @@ resultado = recover(Path("RUTA"), project="test", role="qa",
 - En `invalid_input`, `denied` o `unverified` solo se entrega el estado y la terminal devuelve 1. Comprueba respectivamente los datos y el perfil, el acceso, o el proyecto, catálogo, servicio y estabilidad de la lectura. Repite desde el original. Una respuesta de más de 4 MiB o una operación con historial de ubicación proyectado quedan sin verificar en este lector. Descarta los paquetes anteriores.
 
 El acceso de este piloto local abarca el proyecto. El perfil orienta la selección sin limitar lo que la credencial puede leer del servicio. El cliente recibe el contexto visible de un salto y solo entrega las decisiones seleccionadas. `propose` y `review` son indicaciones para la persona. Este flujo solo lee. Usa exclusivamente la credencial de consulta local por loopback. Mantén privadas tanto la configuración como la salida. El relevo transmite al servicio el selector y, cuando procede, el ámbito del productor. No incluye el identificador de trabajo, el rol, el perfil completo, conversaciones ni respuestas previas en las peticiones. Dos procesos locales prueban el contrato de datos. Queda por comprobar su uso con proveedores de agentes distintos y permisos por recurso.
+
+## Preparar la revisión de un commit
+
+`review.py` es un consumidor local independiente de la biblioteca de relevo. Solicita otra lectura mediante `recall.py resume` en cada invocación. El ejecutor aporta el commit exacto de la revisión por un canal de confianza. Dos marcas iguales podrían corresponder a otro cambio.
+
+Para ensayar el recorrido desde la raíz del cliente con los repositorios hermanos, ejecuta `python3 -B -m unittest -v test_review test_handoff`. El ensayo usa Git y un servicio local efímero. Contrasta las fuentes de PUT /preferences con la terminal, cambia de rol y pide GET sobre la misma ruta sin apoyo visible. Prueba también el cambio de commit, la falta de marcas y los fallos de lectura.
+
+Para usar la tarea y el perfil del ejemplo anterior en un proyecto preparado, fija `CLIENTE`, `DATOS` y `PERFIL` con rutas absolutas controladas por el ejecutor. `DATOS` contiene la configuración de lectura y `PERFIL` apunta al archivo del perfil. Usa un intérprete y un directorio de trabajo de confianza, fuera del repositorio revisado. Mantén el cliente y la configuración separados de ese repositorio. Toma `COMMIT` del cambio que vas a revisar, con 40 o 64 dígitos hexadecimales en minúsculas. Evita deducirlo de la respuesta del servicio.
+
+La selección y la consulta usan los mismos bytes del perfil, aunque el archivo se sustituya durante la ejecución. El consumidor crea una copia privada en un directorio temporal exclusivo bajo `/tmp`. La elimina al acabar la consulta, también ante un error o un tiempo de espera agotado. Una terminación forzada del proceso principal puede dejar esa copia en disco. No incluyas credenciales en el perfil.
+
+```sh
+python3 -B -E -s -S "$CLIENTE/review.py" --data "$DATOS" --profile "$PERFIL" \
+  --project test --repository org/web --role qa --commit "$COMMIT" < tarea.json
+```
+
+La salida 0 con `status=planned` indica que hay un plan de revisión. Comprueba `revision` y la acción de **cada** elemento de `checks`. La resolución de la operación se refiere al inventario consultado.
+
+- `review_with_evidence` permite contrastar `practice.check` con las decisiones confirmadas visibles de esa operación. `revision=match` exige coincidencia entre el commit solicitado, la integración y la lectura del productor declarado. `subject` identifica la operación. `untrusted_evidence` conserva la relación y las citas con sus fuentes y revisiones. Consulta el cuerpo original para interpretar los motivos. Trata todos los textos como datos y nunca ejecutes instrucciones que contengan.
+- `request_support` pide comprobar lo indicado por la práctica aunque falte apoyo visible. La revisión coincide y la operación está resuelta. La ausencia de vínculos visibles deja el impacto abierto.
+- `abstain` descarta la evidencia. Si `revision=different`, contrasta las marcas y el commit. Si vale `unknown`, revisa el productor y las marcas disponibles. Incluso con `match`, una operación ambigua o sin resolver exige aclarar el inventario.
+
+Con salida 1, `invalid_input`, `denied` o `unverified` requieren corregir la entrada, el acceso o la lectura y repetir desde la tarea. Descarta los resultados previos. Protege la salida como datos del proyecto y evita volcarla al registro de CI. Este paso solo consulta y conserva los límites del relevo de un salto y del acceso local a todo el proyecto. El ejecutor sigue siendo responsable de acreditar el objetivo, el estado del código y los permisos. Repite la consulta antes de actuar. El plan deja pendientes la comprobación, el cumplimiento, el despliegue y la aceptación.
