@@ -315,7 +315,7 @@ def contrastar(propuesta, raiz_verificada, destino_verificado, commit, operador,
 Conserva y muestra a quien revisa el destino completo, la revisión, la procedencia y los bytes UTF-8 exactos de `profile` y `content`. Protege estos datos como información del proyecto. En `propuesta.design`, `document.operations` resume la superficie HTTP y `proposal_id` identifica toda la propuesta por SHA-256. Incluso un cambio de espacios en cualquiera de los documentos exige otra revisión.
 
 - Sin decisión, `propuesta.design.status(None)` devuelve `pending`. Solo tras una decisión humana explícita construye `Review(id_revisado, persona, "accepted")` o usa `"rejected"`. Conserva el identificador que vio la persona. Comprueba el vínculo con `propuesta.design.status(revision)`. Repetir la misma consulta da el mismo resultado. Una decisión ajena se rechaza con `ValueError`.
-- El operador de confianza acredita por separado el proyecto, servicio, repositorio, ruta, raíz Git local y commit exacto de su rama principal. El llamador verifica identidades, permisos, vigencia y procedencia de la decisión y de la acreditación. No derives la acreditación del borrador. Una huella identifica contenido y cualquiera puede calcularla. La biblioteca local carece de autenticación, historial persistente y seguimiento de ramas.
+- El operador de confianza acredita por separado el proyecto, servicio, repositorio, ruta, raíz Git local y commit exacto de su rama principal. El llamador verifica identidades, permisos, vigencia y procedencia de la decisión y de la acreditación. No derives la acreditación del borrador. Una huella identifica contenido y cualquiera puede calcularla. Estas funciones en memoria carecen de autenticación, historial persistente y seguimiento de ramas. El adaptador de relevo que sigue permite conservar el borrador en el Brain local.
 - `contrastar` lee el archivo del commit mediante el lector Git anterior. Devuelve `status` de la revisión humana, `observed` con la evidencia, `missing` y `additional` con las diferencias. `same_operations` compara método y ruta. `same_document` compara la huella de todos los bytes. Una coincidencia tampoco prueba causalidad ni despliegue. Una lectura incompleta, vacía o incompatible impide comparar y lanza `ValueError`.
 - Para publicar hechos observados prepara **otra lectura** con `contract_producer.prepare` y el catálogo, inventario completo y autorización del productor. Nunca uses el borrador para completar lo ausente. El límite de 64 KiB del lote se comprueba al preparar esa lectura.
 
@@ -324,3 +324,49 @@ Ejemplo reproducible con GET y POST de `/drafts`, Git efímero y el Brain herman
 ```sh
 python3 -B -m unittest -v test_contract_proposal
 ```
+
+### Reanudar una revisión en otra sesión local
+
+[contract_drafts.py](contract_drafts.py) permite entregar un borrador de un proyecto al Brain de ese proyecto. Usa un directorio privado de confianza y un servidor actualizado en loopback. Solo admite ejemplos sintéticos revisados de antemano. El servidor conserva los dos archivos completos en SQLite, sin cifrado propio. Excluye antes de enviar secretos, instrucciones para agentes, datos personales y contenido sin permiso de conservación. No uses material de producción.
+
+La persona que propone prepara `propuesta` como en el ejemplo anterior. Puede incluir como referencia determinante la ficha exacta que eligió entre las visibles del mismo proyecto. Comprueba su proyecto, ámbito, fuente y revisión antes de citarla. Si hay homónimos, revisa la ambigüedad y los límites de la consulta. Una página incompleta no demuestra unicidad.
+
+```python
+from contract_drafts import Citation, Decision, Drafts
+from contract_proposal import Mainline
+
+def entregar(directorio, propuesta, ficha_elegida=None):
+    cliente = Drafts(directorio, "test")
+    cita = Citation.from_item(ficha_elegida) if ficha_elegida is not None else None
+    return cliente.submit(propuesta, citation=cita)
+```
+
+El resultado es una clave estable. Incluye la cita y toda la propuesta. Conservarla ayuda a localizar la entrega, aunque también se puede recuperar por la lista de claves. El cliente ordinario solo recibe la clave al enviar. La consulta y la decisión exigen la credencial de revisión de la sesión actual. El operador de confianza la obtiene en privado al iniciar el servicio. Nunca la pases en argumentos, registros o documentos.
+
+```python
+def pendientes(directorio, credencial):
+    archivo = Drafts(directorio, "test", reviewer=credencial)
+    for clave in archivo.ids():
+        entrada = archivo.get(clave)
+        if entrada.status == "pending":
+            yield entrada
+
+def registrar(directorio, credencial, entrada, persona, eleccion, motivo):
+    # Solo después de que la persona compruebe la entrega completa y decida.
+    acuerdo = Decision(entrada.id, entrada.proposal.design.proposal_id,
+                       persona, eleccion, motivo)
+    return Drafts(directorio, "test", reviewer=credencial).decide(entrada.id, acuerdo)
+
+def retomar(directorio, credencial, clave, raiz, destino, commit, operador):
+    entrada = Drafts(directorio, "test", reviewer=credencial).get(clave)
+    principal = Mainline(destino, commit, operador)
+    return entrada.compare_main(raiz, mainline=principal)
+```
+
+- `get` reconstruye el perfil y el documento sin Git. Comprueba los bytes y su interpretación. Revisa `entrada.proposal` antes de actuar. `entrada.verdict` contiene la decisión completa, incluido el motivo. Vale `None` si sigue pendiente. La elección debe ser `accepted` o `rejected`. Una credencial local permite registrar la respuesta. El operador acredita quién decidió y con qué mandato.
+- `entrada.citation` conserva el UUID, la revisión y la huella de la fuente elegida. `citation_visible` vale `True` si se pudo contrastar esa versión en esta lectura, `False` si ya no está disponible y `None` sin cita. Cuando falta, sigue siendo posible contrastar el borrador con Git. Deja sin acreditar el contenido de la fuente. El servidor bloquea una decisión nueva sobre una cita no disponible. Para elegir otra ficha se entrega otro borrador y se recaba otra decisión.
+- `entrada.compare_main` contrasta el diseño con Git y conserva en el resultado la clave de la entrega, su cita, la visibilidad al recuperar, la decisión histórica y el motivo. El método solo recibe la raíz y la acreditación de principal. Si dos propuestas idénticas citan fichas diferentes, una puede seguir aceptada con su fuente retirada mientras la otra sigue pendiente. Consulta de nuevo el Brain para comprobar la visibilidad antes de actuar. Evita reconstruir manualmente una `Review` a partir de la decisión persistida, porque la comparación en memoria carece de información sobre la cita.
+- Para un reintento de escritura conserva la `Decision` completa y la misma clave. Cambiar la cita modifica la clave aunque el diseño esté intacto. Un conflicto provoca `DraftConflict`. Ante `ValueError` verifica permisos, formatos y versión del servidor, y recupera el registro antes de inferir el resultado de un envío. Un servidor antiguo no ofrece este recorrido.
+- El máximo es 64 KiB para **todo** el cuerpo JSON del envío, incluidas las cadenas escapadas. El filtro local admite texto imprimible de hasta 4096 caracteres por cadena interna, profundidad hasta 24 y motivos de hasta 500 caracteres. Puede rechazar ejemplos legítimos y pasar por alto datos sensibles. Nunca recortes silenciosamente un archivo.
+
+`python3 -B -m unittest -v test_contract_drafts test_contract_proposal` usa bases y repositorios efímeros. Simula las identidades y el mandato. Prueba los reinicios, la carrera entre decisiones y el cambio de referente por nombre.
