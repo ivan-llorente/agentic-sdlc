@@ -3,6 +3,7 @@ import argparse
 import around_command
 import find_command
 import get_command
+import handoff
 import batch_command
 import readings_command
 import references_command
@@ -59,6 +60,7 @@ def main():
     add = commands.add_parser("propose")
     add.add_argument("--stdin", action="store_true", help="Read one proposal from stdin instead of argv")
     add.add_argument("--request-id", help="Reuse only for the same logical proposal")
+    handoff.arguments(commands)
     get_command.arguments(commands)
     around_command.arguments(commands)
     refs = commands.add_parser("references", help="Read outbound references of a technical observation")
@@ -85,6 +87,8 @@ def main():
     for action in ("item", "move", "link"):
         commands.add_parser(action, help="Propose via a single JSON object on stdin")
     args = parser.parse_args()
+    if args.action == "resume":
+        return handoff.run(args)
     try:
         config = json.loads((args.data / "client.json").read_text(encoding="utf-8"))
         if args.project is not None and args.project != config["project"]:
