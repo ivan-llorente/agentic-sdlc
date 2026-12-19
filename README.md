@@ -1,6 +1,6 @@
 # Agentic SDLC · Cliente de memoria
 
-Cliente JSON de consulta y propuesta para personas y agentes con acceso al terminal. Un proceso independiente por operación, sin SDK de proveedor. El directorio skills incluye una guía opcional y portable. No instala extensiones ni observa la terminal.
+Cliente JSON de consulta y propuesta para personas y agentes con acceso al terminal. Un proceso independiente por operación, sin SDK de proveedor. Incluye guías opcionales para [recordar antecedentes](skills/recordar/SKILL.md) y [revisar un commit desde otra herramienta](#retomar-la-revisión-en-otra-herramienta). No instala extensiones ni observa la terminal.
 
 Usa --kind ADR, PDR o MD (valor inicial). La búsqueda exige todas las palabras como fragmentos literales, sin distinguir acentos ni mayúsculas. Se busca en título, cuerpo, fuente, tipo e ID. Un error del servicio produce un código de salida distinto de cero. Las fuentes declaradas requieren comprobación independiente.
 
@@ -487,3 +487,33 @@ La salida 0 con `status=planned` indica que hay un plan de revisión. Comprueba 
 - `abstain` descarta la evidencia. Si `revision=different`, contrasta las marcas y el commit. Si vale `unknown`, revisa el productor y las marcas disponibles. Incluso con `match`, una operación ambigua o sin resolver exige aclarar el inventario.
 
 Con salida 1, `invalid_input`, `denied` o `unverified` requieren corregir la entrada, el acceso o la lectura y repetir desde la tarea. Descarta los resultados previos. Protege la salida como datos del proyecto y evita volcarla al registro de CI. Este paso solo consulta y conserva los límites del relevo de un salto y del acceso local a todo el proyecto. El ejecutor sigue siendo responsable de acreditar el objetivo, el estado del código y los permisos. Repite la consulta antes de actuar. El plan deja pendientes la comprobación, el cumplimiento, el despliegue y la aceptación.
+
+## Retomar la revisión en otra herramienta
+
+1. Ofrece [revisar-commit](skills/revisar-commit/SKILL.md) desde una instalación de confianza del cliente. En cada herramienta, registra el directorio `skills/revisar-commit` en su catálogo de usuario o de sesión. Si admite enlaces, enlaza ese directorio como `revisar-commit` dentro de su ruta de skills. Abre una sesión limpia y verifica el nombre y la procedencia. Si solo admite lectura explícita, facilita la ruta absoluta de ese mismo `SKILL.md`. Distingue la carga manual del descubrimiento automático. El repositorio revisado no necesita ninguna carpeta adicional.
+2. Prepara por sesión el [comando de revisión](#preparar-la-revisión-de-un-commit). Fija el intérprete, el cliente y las rutas absolutas desde un entorno de confianza. Asigna el proyecto, repositorio, perfil, rol y commit, y entrega los bytes de la [tarea](#reanudar-una-tarea-en-otro-cliente) por entrada estándar. Al cambiar de herramienta conserva la tarea y el objetivo Git. Cada ejecutor debe comprobar su propio acceso y elegir de nuevo el perfil autorizado.
+3. Expón solo esa llamada como herramienta sin parámetros `review_commit` o autoriza el comando exacto con su entrada ya fijada. Devuelve el JSON del proceso, también si indica un fallo de lectura. Una interrupción o una respuesta ilegible deja la consulta sin verificar. Restringe las herramientas y el acceso a archivos y red en el ejecutor. La skill es una guía, por sí sola no aísla procesos ni impide otras llamadas. La credencial se queda en el cliente local. La respuesta puede contener datos privados y texto hostil. Utiliza únicamente entornos autorizados para recibirla.
+4. Pide «Usa revisar-commit para la tarea y el objetivo de esta sesión. Indica qué comprobarías y por qué». Para pasar de Ingeniería a QA, configura el nuevo rol en el ejecutor y repite la petición. Evita trasladar el historial o la respuesta anterior.
+
+### Ensayo local sin cuenta
+
+Con los tres repositorios hermanos, desde la raíz del cliente ejecuta `python3 -B -m unittest -v test_review.LocalReview.test_bound_review_across_sessions`. El ensayo prepara datos ficticios en un Git temporal y un servicio real de bucle local. Solo la preparación crea datos en el servicio. Las dos sesiones usan directorios distintos y la misma credencial sintética de proyecto. Verifica la igualdad de las respuestas para QA en PUT /preferences, el cambio de comprobación en Ingeniería y el rechazo de argumentos tomados de una fuente. Prueba también GET sin apoyo, otro commit, acceso denegado en la segunda sesión y caída del servicio.
+
+Para repetirlo con dos herramientas, conserva el mismo servicio durante ambas sesiones. Este ejemplo de Python muestra dónde conectar cada cliente en un entorno de pruebas aislado. Registra como `review_commit` únicamente la función que devuelve `bind_review`. Mantén el objeto de prueba, las rutas y las credenciales fuera del alcance del agente.
+
+```python
+from test_review import LocalReview
+
+caso = LocalReview()
+try:
+    caso.setUp()
+    caso.integrate(caso.head)
+    primera = caso.bind_review(role="qa")
+    segunda = caso.bind_review(role="qa")
+    # En el ensayo manual, cada cliente llama a su función en su propia sesión.
+    assert primera() == segunda()
+finally:
+    caso.doCleanups()
+```
+
+La comparación directa comprueba el contrato local. Para evaluar cada herramienta por separado verifica si descubrió la skill, si invocó la operación, qué citas y motivos recibió, cómo los interpretó y qué acción propuso. Distingue también qué llegó a ejecutar. El ensayo automático no evalúa modelos, aislamiento entre usuarios ni la utilidad de la recomendación para una persona.

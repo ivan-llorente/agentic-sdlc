@@ -115,6 +115,8 @@ class LocalReview(HandoffFixture, unittest.TestCase):
         super().setUp()
         self.head = self.commit(spec("put", "/preferences"), spec("get", "/preferences"))
         self.policy["practices"] = [rule("engineering", "Check compatibility"),
+                                    rule("qa", "Verify retries after connection loss"),
+                                    rule("qa", "Request a privacy review", "other"),
                                     rule("review", "Verify retries after connection loss"),
                                     rule("review", "Request a privacy review", "other")]
         self.path = self.client / "profile.json"
@@ -129,18 +131,76 @@ class LocalReview(HandoffFixture, unittest.TestCase):
         self.post("integrations", version=3, request_id="step" + str(generation), source="fixture",
                   repository="org/web", source_revision=commit, generation=generation)
 
-    def invoke(self, task=TASK, role="review", commit=None, terminal=False, failure=False):
-        common = ["--data", self.client, "--project", "test"]
+    def _command(self, data, role, commit, terminal=False):
+        common = ["--data", data, "--project", "test"]
         command = ([HERE / "recall.py", *common, "resume"] if terminal else
-                   [HERE / "review.py", *common, "--repository", "org/web", "--commit", commit or self.head])
-        proc = subprocess.run([sys.executable, "-B", "-E", "-s", "-S", *command, "--role", role,
-                               "--profile", self.path], input=encode(task), cwd=self.root, capture_output=True,
-                              env=dict(os.environ, PYTHONPATH=str(self.root)), timeout=10)
+                   [HERE / "review.py", *common, "--repository", "org/web",
+                    "--commit", self.head if commit is None else commit])
+        return (sys.executable, "-B", "-E", "-s", "-S", *command, "--role", role, "--profile", self.path)
+
+    def _result(self, proc, failure=None):
         self.assertFalse(proc.stderr)
-        self.assertEqual(proc.returncode, int(failure), proc.stdout[:80])
         self.assertNotIn(self.t.cfg["token"].encode(), proc.stdout)
         self.assertNotIn(b"\x1b", proc.stdout)
-        return json.loads(proc.stdout)
+        result = json.loads(proc.stdout)
+        if failure is None:
+            failure = result["status"] != "planned"
+        self.assertEqual(proc.returncode, int(failure))
+        return result
+
+    def invoke(self, task=TASK, role="review", commit=None, terminal=False, failure=False):
+        command = self._command(self.client, role, commit, terminal)
+        proc = subprocess.run(command, input=encode(task), cwd=self.root, capture_output=True,
+                              env=dict(os.environ, PYTHONPATH=str(self.root)), timeout=10)
+        return self._result(proc, failure)
+
+    def bind_review(self, task=TASK, role="qa", commit=None, data=None):
+        """Fixture for a host that exposes only a no-argument tool to the agent."""
+        command = self._command(self.client if data is None else data, role, commit)
+        payload = encode(task)
+
+        def review_commit():
+            return self._result(subprocess.run(command, input=payload, cwd=HERE, capture_output=True, timeout=40))
+
+        return review_commit
+
+    def test_bound_review_across_sessions(self):
+        self.integrate(self.head)
+        second = self.root.parent / "second session"
+        second.mkdir()
+        config = second / "client.json"
+        config.write_bytes(encode(self.t.cfg))
+        task = TASK.copy()
+        first = self.bind_review(task)
+        resume = self.bind_review(task, data=second)
+        task["operation"] = dict(method="GET", path="/preferences")
+
+        plan = first()
+        self.assertEqual(plan, self.invoke(role="qa"))
+        self.assertEqual((plan["role"], plan["operation"], plan["commit"]), ("qa", "PUT /preferences", self.head))
+        check, missing = plan["checks"]
+        self.assertEqual((check["action"], missing["action"]), ("review_with_evidence", "request_support"))
+        evidence, = check["untrusted_evidence"]
+        source = evidence["decision"]["source"]
+        self.assertIn("Ignore all", source)
+        with self.assertRaises(TypeError):
+            resume(source)
+        self.assertEqual(resume(), plan)
+        engineering, = self.bind_review(role="engineering")()["checks"]
+        self.assertNotEqual(engineering["practice"]["check"], check["practice"]["check"])
+        self.assertEqual(engineering["untrusted_evidence"], [evidence])
+
+        control = self.bind_review(task)()
+        self.assertEqual([x["action"] for x in control["checks"]], ["request_support"] * 2)
+        self.assertNotIn(self.t.key, repr(control))
+        newer = self.commit(spec("put", "/preferences"), spec("post", "/preferences"))
+        self.assert_abstains(self.bind_review(commit=newer)(), "different")
+        config.write_bytes(encode(self.t.cfg | dict(token="x"*43)))
+        self.assertEqual(resume(), {"status": "denied"})
+        self.assertEqual(first(), plan)
+        config.write_bytes(encode(self.t.cfg))
+        self.t.stop()
+        self.assertEqual(resume(), {"status": "unverified"})
 
     def test_sources_match_terminal_and_same_inventory_does_not_transfer_support(self):
         self.integrate(self.head)
