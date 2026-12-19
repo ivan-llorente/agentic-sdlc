@@ -296,6 +296,38 @@ Para la siguiente lectura pasa la generación del último recibo, un identificad
 - Si falta un archivo, falla una lectura, cambian las fuentes respecto al informe anterior o se excede un límite, la preparación lanza `ValueError` sin devolver lote. Mantén las fichas vigentes y revisa la fuente.
 - Un documento con `paths` vacío bloquea el lote entero incluso cuando los demás tienen operaciones. Puede indicar acceso parcial. Solo si se ha comprobado el vacío deliberado de **cada** documento afectado se puede repetir con `allow_empty=True`. Comprobar `empty_sources` antes de acreditar. El reemplazo retira todas las operaciones ausentes de ese conjunto, incluso la última.
 
+## Sincronizar contratos desde la principal local
+
+[Mainline](contract_sync.py) se invoca desde un paso local de CI con Git y el Brain como servicio de confianza en `127.0.0.1`. Usa un clon completo con administración Git fiable y la rama local actualizada por el operador. La identificación del proyecto, el clon, la rama, el perfil anterior de ejemplo y las credenciales se obtienen fuera de los archivos analizados. El operador comprueba por un canal independiente el mandato y el identificador completo del commit integrado. Ni Git, ni una decisión sobre un diseño, ni esta biblioteca acreditan por sí mismos ese mandato.
+
+Ejemplo de configuración compartida entre pasos, con el perfil en bytes y el servicio actualizado.
+
+```python
+from contract_sync import Mainline
+
+def job(directory, clone, profile):
+    return Mainline(directory, "test", clone, "main", "org/web", "contracts", "route", profile)
+```
+
+1. Solo el operador de revisión invoca `job(...).record(commit, reviewer=review_key, source=evidence_id)` con una referencia de evidencia sin secretos. El estado `integrated` indica que se observó esa integración. Puede faltar la lectura. Si ya constaba el mismo commit, se omite la escritura. Solo el servicio puede autorizar una escritura de integración.
+2. El productor invoca `result = job(...).sync(commit, previous_report=previous)`. Usar `None` para la primera lectura. Para las demás, recuperar del archivo privado el informe de la última lectura aceptada. Con `authorize_snapshot`, conservar `result.candidate.report` y `result.candidate.snapshot` en privado antes de continuar. El operador revisa todas las fuentes, recuentos, vacíos, ámbito y lote. Instala por separado el [permiso exacto del envío](#enviar-una-lectura-completa). Para revisar un vacío deliberado indicar `allow_empty=True` al preparar y al enviar. El permiso sigue siendo necesario.
+3. En el paso autorizado ejecutar `result = job(...).sync(commit, previous_report=previous, producer_token=token)`. La biblioteca vuelve a leer los blobs fijados y usa la misma intención con la misma configuración y generaciones. El estado `published` exige recibo, marcas y principal cotejados después del envío. Guardar el informe aceptado para la próxima entrega. Ningún paso crea permisos. Mantener separadas las dos credenciales y fuera de argumentos, trazas y repositorios.
+
+Para registrar evidencia acotada usar `result.status`, las generaciones de `result.state.integration` y `result.state.reading` y `result.state.difference`. Esta última compara solo igualdad de revisiones y vale `None` si falta alguna marca. Una lectura de cero operaciones tiene marca propia. Si `state` es `None`, no se pudo verificar el estado. No imprimir documentos, informes, credenciales ni respuestas completas.
+
+| Estado adicional | Cómo continuar |
+|---|---|
+| `same_revision` | La lectura y la integración del ámbito ya señalan el commit. Se omitió el envío. Esto no recupera un recibo ni verifica un cambio de perfil. Tras perder una respuesta, cotejar la huella privada del lote archivado con `state.reading.snapshot_sha256` antes de dar por aplicada esa intención. |
+| `record_integration` | Falta registrar el commit acreditado. Revisar la evidencia con el operador. |
+| `verify_main`, `reconcile_history` | Verificar el commit exacto y la referencia directa `refs/heads/<rama>`. Si hay historia incompleta, revisión desconocida, retroceso o divergencia con alguna marca, reconciliar antes de reintentar. |
+| `review_inventory` | Revisar el informe anterior y las fuentes completas. Los errores y vacíos sin comprobar conservan la última lectura. |
+| `verify_configuration`, `verify_service`, `check_access` | Verificar ámbito, versión del servicio local, sesión y permiso de la operación. Sin la consulta de marcas del servicio actualizado el flujo se detiene antes de escribir. |
+| `recheck` | Cambió la referencia, hubo conflicto o falta confirmar el efecto. Reabrir con las credenciales vigentes y repetir con el mismo commit acreditado y los mismos insumos. Comprobar ambas marcas y el informe archivado. No asumir que se canceló una escritura. |
+
+El cliente no descarga cambios ni modifica el checkout. Las comprobaciones de Git y del servicio son sucesivas. El resultado describe los instantes comprobados. El envío exige en una misma transacción del Brain la generación de lectura y la revisión y generación de integración del lote autorizado. El campo `snapshot.integration_generation` está incluido en la huella. Los lotes históricos autorizados sin esa condición siguen siendo independientes. No mezclar ambos modos para el mismo conjunto. El operador conserva los informes íntegros y debe acreditar cualquier cambio de inventario. Se mantienen los límites del traductor y de 64 KiB por lote. Sin servicio de disparo, identidad de CI empresarial ni prueba de despliegue.
+
+Con el Brain y el portal en directorios hermanos, ejecutar `python3 -B -m unittest -v test_contract_sync` para probar Git y SQLite efímeros. El ejemplo cubre un checkout en otra revisión, movimiento de la rama durante la preparación, interrupción entre integración y lectura, reintento tras reinicio, permisos insuficientes, vacío y entrega tardía.
+
 ## Proponer el contrato de un servicio nuevo
 
 [contract_proposal](contract_proposal.py) permite revisar un documento antes de crear el repositorio. Usa el perfil externo del ejemplo anterior con `"sources": ["public.json"]`. Este recorrido cubre un solo archivo, con los mismos límites de perfil, documento y operaciones directas del traductor. Sin catálogo, Git ni red para proponer. No genera lotes.

@@ -68,7 +68,7 @@ def _item(p, doc, op):
 
 
 def prepare(root, profile, catalog, *, project, repository, revision, request_id, generation,
-            previous_report=None, allow_empty=False) -> Prepared:
+            previous_report=None, allow_empty=False, integration_generation=None) -> Prepared:
     """Inputs profile, catalog and previous_report are UTF-8 bytes from trusted configuration.
 
     Supply the report of the last accepted reading for a replacement. The operator
@@ -98,9 +98,13 @@ def prepare(root, profile, catalog, *, project, repository, revision, request_id
         result = collect(p, revision, PinnedContracts(root), allow_empty=allow_empty)
         stage = "snapshot and transport limits"
         items = [_item(p,d,o) for d in result.documents for o in d.operations]
+        spec = dict(type=p.kind, generation=generation, complete=True, count=len(items))
+        if integration_generation is not None:
+            if type(integration_generation) is not int or not 1 <= integration_generation < 2**53:
+                raise ValueError("invalid integration generation")
+            spec["integration_generation"] = integration_generation
         batch = _encode(dict(version=version, request_id=request_id, repository=repository, producer=p.producer,
-                             source_revision=revision, items=items,
-                             snapshot=dict(type=p.kind, generation=generation, complete=True, count=len(items))))
+                             source_revision=revision, items=items, snapshot=spec))
         if len(batch) > 65536:
             raise ValueError("replacement exceeds transport capacity")
         query = _encode(dict(types=[p.kind], repositories=[repository], limit=p.limit))

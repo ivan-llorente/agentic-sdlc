@@ -33,7 +33,8 @@ def envelope(body, unique):
             or not isinstance(request["items"], list)):
         raise ValueError()
     meta = request["snapshot"]
-    if (not isinstance(meta, dict) or set(meta) != {"type", "complete", "count", "generation"}
+    if (not isinstance(meta, dict) or set(meta) - {"integration_generation"} != {"type", "complete", "count", "generation"}
+            or not counter(meta.get("integration_generation", 1)) or not meta.get("integration_generation", 1)
             or not text(meta["type"]) or meta["complete"] is not True
             or not counter(meta["generation"]) or not counter(meta["count"])
             or meta["count"] != len(request["items"])):
