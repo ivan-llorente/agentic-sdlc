@@ -117,6 +117,59 @@ class Plan:
     subject: Citation | None
     checks: tuple[Action, ...]
 
+    @staticmethod
+    def _check_evidence(subject, catalog, checks):
+        # The first catalog only declares decisions. A later link can cite an
+        # earlier operation, but cannot predate the version of its endpoint.
+        if not 2 <= subject.version <= catalog:
+            raise ValueError("invalid operation version")
+        identities = {subject.id: ("subject", subject)}
+        by_relation = {}
+        for check in checks:
+            relation = (check.practice.relation, check.practice.direction)
+            if by_relation.setdefault(relation, check.evidence) != check.evidence:
+                raise ValueError("inconsistent evidence for one relation")
+            seen = set()
+            for item in check.evidence:
+                if not subject.version <= item.link.version <= catalog:
+                    raise ValueError("invalid link version")
+                if item.link.id in seen:
+                    raise ValueError("duplicate link")
+                seen.add(item.link.id)
+                decision = ("decision", item.decision, item.title, item.body)
+                link = ("link", item.link, relation, item.decision.id)
+                if (identities.setdefault(item.decision.id, decision) != decision
+                        or identities.setdefault(item.link.id, link) != link):
+                    raise ValueError("conflicting identities")
+
+    @classmethod
+    def from_checks(cls, review: Review, revision, resolution, catalog, subject, checks):
+        if tuple(c.practice for c in checks) != review.practices:
+            raise ValueError("different obligations")
+        if (revision not in ("unknown", "different", "match")
+                or not review.scope.producer and revision != "unknown"
+                or resolution not in ("resolved", "ambiguous", "unresolved")):
+            raise ValueError("invalid review outcome")
+        if subject is not None:
+            cls._check_evidence(subject, catalog, checks)
+        if revision != "match" or resolution != "resolved":
+            return cls(revision, resolution, catalog, None,
+                       tuple(Action(p, "abstain") for p in review.practices))
+        if subject is None:
+            raise ValueError("missing operation")
+        return cls(revision, resolution, catalog, subject,
+                   tuple(Action(c.practice, "review_with_evidence", c.evidence) if c.evidence
+                         else Action(c.practice, "request_support") for c in checks))
+
+    def require_for(self, review: Review, scope: Scope, commit: str):
+        """Check the claims visible in a delivered plan, without inventing inventory marks."""
+        if (scope, commit) != (review.scope, review.commit):
+            raise ValueError("different assignment")
+        checks = tuple(Check(a.practice, a.untrusted_evidence) for a in self.checks)
+        expected = Plan.from_checks(review, self.revision, self.resolution, self.catalog, self.subject, checks)
+        if self != expected:
+            raise ValueError("inconsistent action or evidence")
+
 
 @dataclass(frozen=True)
 class Reading:
@@ -142,32 +195,8 @@ class Context:
     reading: Reading | None
     checks: tuple[Check, ...]
 
-    def _check_evidence(self):
-        # The first catalog only declares decisions. A later link can cite an
-        # earlier operation, but cannot predate the version of its endpoint.
-        if not 2 <= self.subject.version <= self.catalog:
-            raise ValueError("invalid operation version")
-        identities = {self.subject.id: ("subject", self.subject)}
-        by_relation = {}
-        for check in self.checks:
-            relation = (check.practice.relation, check.practice.direction)
-            if by_relation.setdefault(relation, check.evidence) != check.evidence:
-                raise ValueError("inconsistent evidence for one relation")
-            seen = set()
-            for item in check.evidence:
-                if not self.subject.version <= item.link.version <= self.catalog:
-                    raise ValueError("invalid link version")
-                if item.link.id in seen:
-                    raise ValueError("duplicate link")
-                seen.add(item.link.id)
-                decision = ("decision", item.decision, item.title, item.body)
-                link = ("link", item.link, relation, item.decision.id)
-                if (identities.setdefault(item.decision.id, decision) != decision
-                        or identities.setdefault(item.link.id, link) != link):
-                    raise ValueError("conflicting identities")
-
     def plan(self, review: Review) -> Plan:
-        if self.scope != review.scope or tuple(c.practice for c in self.checks) != review.practices:
+        if self.scope != review.scope:
             raise ValueError("different task or profile")
         if self.resolution == "resolved":
             if self.subject is None:
@@ -176,7 +205,6 @@ class Context:
                 raise ValueError("missing producer reading")
             if self.reading is not None and (not self.reading.count or self.subject_reading != self.reading.id):
                 raise ValueError("operation outside the declared reading")
-            self._check_evidence()
         elif (self.resolution not in ("ambiguous", "unresolved") or self.subject is not None or self.subject_reading
               or any(c.evidence for c in self.checks)):
             raise ValueError("evidence without an exact operation")
@@ -188,9 +216,4 @@ class Context:
         else:
             revision = "different"
 
-        if revision != "match" or self.resolution != "resolved":
-            return Plan(revision, self.resolution, self.catalog, None,
-                        tuple(Action(p, "abstain") for p in review.practices))
-        return Plan(revision, self.resolution, self.catalog, self.subject,
-                    tuple(Action(c.practice, "review_with_evidence", c.evidence) if c.evidence
-                          else Action(c.practice, "request_support") for c in self.checks))
+        return Plan.from_checks(review, revision, self.resolution, self.catalog, self.subject, self.checks)

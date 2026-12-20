@@ -52,6 +52,7 @@ def _id(value):
 def _text(value):
     if not isinstance(value, str) or not value.strip():
         raise ValueError()
+    value.encode("utf-8")  # JSON escapes can otherwise introduce an unpaired surrogate.
     return value
 
 
@@ -78,6 +79,19 @@ def _marks(sync):
     return integration, reading
 
 
+def citation(data):
+    ref = Citation(**data)
+    _id(ref.id)
+    _text(ref.source)
+    return ref
+
+
+def evidence(item):
+    _fields(item, "relation", "direction", "link", "decision", "title", "body")
+    return Evidence(item["relation"], item["direction"], citation(item["link"]),
+                    citation(item["decision"]), _text(item["title"]), _text(item["body"]))
+
+
 def _context(packet):
     _fields(packet, "schema", "status", "task_id", "project", "repository", "role", "activity",
             "operation", "type", "catalog", "subject", "reading", "sync", "checks", "coverage", "deployment")
@@ -87,21 +101,10 @@ def _context(packet):
     scope = Scope(packet["project"], packet["repository"], packet["task_id"], packet["activity"],
                   packet["operation"], packet["type"], packet["role"], packet["sync"]["producer"])
 
-    def citation(data):
-        ref = Citation(**data)
-        _id(ref.id)
-        _text(ref.source)
-        return ref
-
     subject = citation(packet["subject"]) if packet["subject"] is not None else None
     if packet["reading"] is not None:
         _id(packet["reading"])
     integration, reading = _marks(packet["sync"])
-
-    def evidence(item):
-        _fields(item, "relation", "direction", "link", "decision", "title", "body")
-        return Evidence(item["relation"], item["direction"], citation(item["link"]),
-                        citation(item["decision"]), _text(item["title"]), _text(item["body"]))
 
     checks = []
     if not isinstance(packet["checks"], list):

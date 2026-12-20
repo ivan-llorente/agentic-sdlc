@@ -509,29 +509,44 @@ Para reproducir el relevo de QA con datos ficticios y los tres repositorios herm
 ## Retomar la revisión en otra herramienta
 
 1. Ofrece [revisar-commit](skills/revisar-commit/SKILL.md) desde una instalación de confianza del cliente. En cada herramienta, registra el directorio `skills/revisar-commit` en su catálogo de usuario o de sesión. Si admite enlaces, enlaza ese directorio como `revisar-commit` dentro de su ruta de skills. Abre una sesión limpia y verifica el nombre y la procedencia. Si solo admite lectura explícita, facilita la ruta absoluta de ese mismo `SKILL.md`. Distingue la carga manual del descubrimiento automático. El repositorio revisado no necesita ninguna carpeta adicional.
-2. Prepara por sesión el [comando de revisión](#preparar-la-revisión-de-un-commit). Fija el intérprete, el cliente y las rutas absolutas desde un entorno de confianza. Asigna el proyecto, repositorio, perfil, rol y commit, y entrega los bytes de la [tarea](#reanudar-una-tarea-en-otro-cliente) por entrada estándar. Al cambiar de herramienta conserva la tarea y el objetivo Git. Cada ejecutor debe comprobar su propio acceso y elegir de nuevo el perfil autorizado.
-3. Expón solo esa llamada como herramienta sin parámetros `review_commit` o autoriza el comando exacto con su entrada ya fijada. Devuelve el JSON del proceso, también si indica un fallo de lectura. Una interrupción o una respuesta ilegible deja la consulta sin verificar. Restringe las herramientas y el acceso a archivos y red en el ejecutor. La skill es una guía, por sí sola no aísla procesos ni impide otras llamadas. La credencial se queda en el cliente local. La respuesta puede contener datos privados y texto hostil. Utiliza únicamente entornos autorizados para recibirla.
-4. Pide «Usa revisar-commit para la tarea y el objetivo de esta sesión. Indica qué comprobarías y por qué». Para pasar de Ingeniería a QA, configura el nuevo rol en el ejecutor y repite la petición. Evita trasladar el historial o la respuesta anterior.
+2. El ejecutor fija el acceso, la tarea, el objetivo Git y la asignación del perfil por un canal independiente. Al cambiar de herramienta, conserva la tarea y el objetivo. Revalida el acceso y el perfil autorizado. Comunica a la sesión qué encargo vas a verificar y que la operación aplica el filtro de esquema 2.
+3. Expón únicamente `review_commit` sin parámetros. Cada llamada debe ejecutar de nuevo [la lectura con huella](#exigir-el-perfil-asignado) y pasar su salida **completa** a [`consume`](review_consumer.py) antes de entregar nada al modelo. Mantén fuera de su alcance el proceso original, los archivos, la red y los diagnósticos. La skill por sí sola no aísla procesos. La respuesta aceptada puede contener datos privados y texto hostil. Utiliza únicamente entornos autorizados para recibirla.
+4. Pide «Usa revisar-commit para la tarea y el objetivo de esta sesión. Indica qué comprobarías y por qué». Si falta la verificación, prepara la operación y vuelve a leer. Para pasar de Ingeniería a QA, configura el nuevo rol y repite la petición. Evita trasladar el historial o la respuesta anterior.
+
+### Verificar antes de entregar
+
+Ejemplo para QA con el proyecto de la [tarea de ejemplo](#reanudar-una-tarea-en-otro-cliente). Ejecútalo en un intérprete y un directorio de confianza con los módulos del cliente disponibles. Las rutas son objetos `Path` absolutos bajo control del ejecutor. `tarea` y `perfil` son los bytes asignados. `huella` y `commit` son cadenas obtenidas del encargo, nunca de la salida del proceso. Solo la función devuelta se registra en la herramienta.
+
+```python
+import subprocess
+import sys
+from review_consumer import consume
+
+def preparar(cliente, datos, ruta_perfil, tarea, perfil, huella, commit):
+    orden = [sys.executable, "-B", "-E", "-s", "-S", cliente / "review.py",
+             "--data", datos, "--profile", ruta_perfil, "--profile-sha256", huella,
+             "--project", "test", "--repository", "org/web", "--role", "qa", "--commit", commit]
+
+    def review_commit():
+        try:
+            proceso = subprocess.run(orden, input=tarea, cwd=cliente, capture_output=True, timeout=40)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return {"status": "unverified"}
+        return consume(task=tarea, profile=perfil, profile_sha256=huella, commit=commit,
+                       project="test", repository="org/web", role="qa", stdout=proceso.stdout,
+                       stderr=proceso.stderr, returncode=proceso.returncode)
+
+    return review_commit
+```
+
+El consumidor exige una única respuesta JSON UTF-8 de hasta 4 MiB, sin claves duplicadas y con salida de diagnóstico vacía. Con código 0 contrasta el esquema, la huella, el objetivo y todas las prácticas aplicables en orden. Comprueba también las acciones y la coherencia de las citas. Una acción de revisión sin evidencia invalida todo el plan. El filtro conserva las abstenciones válidas.
+
+Un rechazo devuelve únicamente el estado. `profile_mismatch` indica discrepancia entre huellas válidas o con los bytes del perfil. `invalid_input` incluye una asignación incorrecta. `denied` indica acceso denegado. Un fallo de transporte, una respuesta incompleta, otro objetivo o un plan sin la verificación exigida dejan la revisión `unverified`. El consumidor conserva los estados de error del cliente únicamente con código 1 y el estado como único campo. No reenvíes ni registres las salidas originales.
+
+La huella identifica el perfil. El filtro puede aceptar una respuesta antigua o fabricada que sea internamente coherente y corresponda al mismo encargo. El ejecutor debe controlar la invocación, garantizar el origen del resultado y volver a consultar el servicio antes de actuar. El agente interpreta el respaldo y propone su propia prueba. La verificación no acredita cumplimiento ni sustituye esa valoración.
 
 ### Ensayo local sin cuenta
 
-Con los tres repositorios hermanos, desde la raíz del cliente ejecuta `python3 -B -m unittest -v test_review.LocalReview.test_bound_review_across_sessions`. El ensayo prepara datos ficticios en un Git temporal y un servicio real de bucle local. Solo la preparación crea datos en el servicio. Las dos sesiones usan directorios distintos y la misma credencial sintética de proyecto. Verifica la igualdad de las respuestas para QA en PUT /preferences, el cambio de comprobación en Ingeniería y el rechazo de argumentos tomados de una fuente. Prueba también GET sin apoyo, otro commit, acceso denegado en la segunda sesión y caída del servicio.
+Con los tres repositorios hermanos, desde la raíz del cliente ejecuta `python3 -B -m unittest -v test_review_consumer test_review`. Se usan datos ficticios en un Git temporal y un servicio de bucle local. La prueba `LocalDelivery` contrasta las citas de PUT /preferences, retira el vínculo en el servicio y repite la llamada para comprobar que ambas obligaciones piden respaldo. Comprueba también denegación y caída del servicio. Los casos sin servicio alteran la respuesta antes de la entrega.
 
-Para repetirlo con dos herramientas, conserva el mismo servicio durante ambas sesiones. Este ejemplo de Python muestra dónde conectar cada cliente en un entorno de pruebas aislado. Registra como `review_commit` únicamente la función que devuelve `bind_review`. Mantén el objeto de prueba, las rutas y las credenciales fuera del alcance del agente.
-
-```python
-from test_review import LocalReview
-
-caso = LocalReview()
-try:
-    caso.setUp()
-    caso.integrate(caso.head)
-    primera = caso.bind_review(role="qa")
-    segunda = caso.bind_review(role="qa")
-    # En el ensayo manual, cada cliente llama a su función en su propia sesión.
-    assert primera() == segunda()
-finally:
-    caso.doCleanups()
-```
-
-La comparación directa comprueba el contrato local. Para evaluar cada herramienta por separado verifica si descubrió la skill, si invocó la operación, qué citas y motivos recibió, cómo los interpretó y qué acción propuso. Distingue también qué llegó a ejecutar. El ensayo automático no evalúa modelos, aislamiento entre usuarios ni la utilidad de la recomendación para una persona.
+Para evaluar cada herramienta por separado verifica si descubrió la skill, si invocó la operación, qué citas y motivos recibió, cómo los interpretó y qué acción propuso. Distingue también qué llegó a ejecutar. El ensayo automático no evalúa modelos, aislamiento entre usuarios ni la utilidad de la recomendación para una persona.

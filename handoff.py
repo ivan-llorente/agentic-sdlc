@@ -29,6 +29,12 @@ def _profile(raw):
     return Profile(**data)
 
 
+def parse_assignment(task: bytes, profile: bytes):
+    job = _load(task)
+    job["operation"] = Operation(**job["operation"])
+    return Task(**job), _profile(profile)
+
+
 def _report(task, role, profile, handoff):
     observation = handoff.observation
     marks = handoff.marks
@@ -61,10 +67,7 @@ def _read(path):
 def recover(directory, *, project, role, task: bytes, profile: bytes):
     """Use only the local client credential. On failure return a status without evidence."""
     try:
-        job = _load(task)
-        job["operation"] = Operation(**job["operation"])
-        job = Task(**job)
-        policy = _profile(profile)
+        job, policy = parse_assignment(task, profile)
         if project != job.project:
             raise ValueError()
         policy.select(job, role)
