@@ -9,7 +9,8 @@ import tempfile
 from uuid import UUID
 
 from review_application import prepare
-from review_domain import Check, Citation, Context, Evidence, Practice, Reading, Review, Scope
+from review_domain import (Check, Citation, Context, Evidence, Practice, ProfileMismatch,
+                           Reading, Review, Scope, verify_profile)
 
 
 HERE = Path(__file__).resolve().parent
@@ -156,6 +157,8 @@ def _request(args, raw):
         profile = stream.read(65537)
     if len(profile) > 65536:
         raise ValueError()
+    expected = getattr(args, "profile_sha256", None)
+    verified = verify_profile(profile, expected) if expected is not None else None
     policy = _document(profile)
     if any((d["project"], d["repository"]) != (args.project, args.repository) for d in (task, policy)):
         raise ValueError()
@@ -165,18 +168,23 @@ def _request(args, raw):
                   args.role, policy.get("producer"))
     practices = tuple(Practice(**p) for p in policy["practices"]
                       if p["role"] == scope.role and p["activity"] == scope.activity)
-    return Review(scope, practices, args.commit), profile
+    return Review(scope, practices, args.commit), profile, verified
 
 
 def run(args, raw):
     try:
-        review, profile = _request(args, raw)
+        review, profile, verified = _request(args, raw)
+    except ProfileMismatch:
+        return {"status": "profile_mismatch"}
     except ERRORS:
         return {"status": "invalid_input"}
     try:
         plan = prepare(review, Terminal(args.data, profile, raw))
-        return dict(schema=1, status="planned", commit=review.commit, coverage=COVERAGE,
-                    deployment="unverified", **asdict(review.scope), **asdict(plan))
+        result = dict(schema=1, status="planned", commit=review.commit, coverage=COVERAGE,
+                      deployment="unverified", **asdict(review.scope), **asdict(plan))
+        if verified is not None:
+            result.update(schema=2, profile_sha256=verified)
+        return result
     except InvalidInput:
         return {"status": "invalid_input"}
     except PermissionError:
@@ -185,12 +193,29 @@ def run(args, raw):
         return {"status": "unverified"}
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        # Default argparse diagnostics can echo caller-supplied values.
+        raise InvalidInput()
+
+
+def main():
+    parser = Parser(description=__doc__, allow_abbrev=False)
     for name in ("project", "repository", "role", "commit"):
         parser.add_argument("--" + name, required=True)
     for name in ("profile", "data"):
         parser.add_argument("--" + name, type=Path, required=True)
-    result = run(parser.parse_args(), sys.stdin.buffer.read(65537))
+    parser.add_argument("--profile-sha256", action="append", metavar="HEX",
+                        help="Require the assigned profile's SHA-256 (64 lowercase hex digits, once)")
+    try:
+        args = parser.parse_args()
+        args.profile_sha256, = args.profile_sha256 or [None]
+        return run(args, sys.stdin.buffer.read(65537))
+    except (OSError, ValueError):
+        return {"status": "invalid_input"}
+
+
+if __name__ == "__main__":
+    result = main()
     print(json.dumps(result))
     sys.exit(int(result["status"] != "planned"))

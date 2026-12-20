@@ -1,5 +1,7 @@
 """Review a new operation with a real local inventory and no previous session."""
 from dataclasses import replace
+from hashlib import sha256
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -10,7 +12,8 @@ from unittest.mock import patch
 
 import review
 from review_application import prepare
-from review_domain import Check, Citation, Context, Evidence, Practice, Reading, Review, Scope
+from review_domain import (Check, Citation, Context, Evidence, Practice, ProfileMismatch,
+                           Reading, Review, Scope, verify_profile)
 from test_contract_producer import encode, spec
 from test_flow import HERE
 from test_handoff import HandoffFixture, practice
@@ -25,6 +28,16 @@ def rule(role, check, relation="affects"):
 
 
 class Rules(unittest.TestCase):
+    def test_profile_verification_uses_original_bytes(self):
+        digest = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        self.assertEqual(verify_profile(b"{}", digest), digest)
+        with self.assertRaises(ProfileMismatch):
+            verify_profile(b"{}\n", digest)
+        for invalid in ("", None, True, digest.upper(), digest + "\n", digest[:-1], "g"*64):
+            with self.subTest(expected=invalid), self.assertRaises(ValueError) as error:
+                verify_profile(b"{}", invalid)
+            self.assertNotIsInstance(error.exception, ProfileMismatch)
+
     def setUp(self):
         scope = Scope("test", "org/web", "W-81", "update", "PUT /preferences", "route", "review", "contracts")
         practice = Practice(**rule("review", "Verify retries"))
@@ -154,15 +167,88 @@ class LocalReview(HandoffFixture, unittest.TestCase):
                               env=dict(os.environ, PYTHONPATH=str(self.root)), timeout=10)
         return self._result(proc, failure)
 
-    def bind_review(self, task=TASK, role="qa", commit=None, data=None):
+    def bind_review(self, task=TASK, role="qa", commit=None, data=None, profile_sha256=None):
         """Fixture for a host that exposes only a no-argument tool to the agent."""
         command = self._command(self.client if data is None else data, role, commit)
+        if profile_sha256 is not None:
+            command += ("--profile-sha256", profile_sha256)
         payload = encode(task)
 
         def review_commit():
             return self._result(subprocess.run(command, input=payload, cwd=HERE, capture_output=True, timeout=40))
 
         return review_commit
+
+    def test_assigned_profile_across_sessions(self):
+        self.integrate(self.head)
+        original = encode(self.policy)
+        assigned = sha256(original).hexdigest()
+        second = self.root.parent / "second session"
+        second.mkdir()
+        config = second / "client.json"
+        config.write_bytes(encode(self.t.cfg))
+        resume = self.bind_review(data=second, profile_sha256=assigned)
+
+        legacy = self.bind_review()()
+        self.assertEqual(legacy["schema"], 1)
+        self.assertNotIn("profile_sha256", legacy)
+        plan = self.bind_review(profile_sha256=assigned)()
+        self.assertEqual(plan, legacy | dict(schema=2, profile_sha256=assigned))
+        self.assertEqual((plan["commit"], plan["subject"]["id"]), (self.head, self.route))
+        retry, privacy = plan["checks"]
+        self.assertEqual(retry["action"], "review_with_evidence")
+        self.assertEqual(retry["untrusted_evidence"][0]["link"]["id"], self.link_id)
+        self.assertEqual(privacy["practice"]["check"], "Request a privacy review")
+        self.assertEqual((privacy["action"], privacy["untrusted_evidence"]), ("request_support", []))
+        self.assertEqual(resume(), plan)
+
+        changed = json.loads(original)
+        del changed["practices"][2]
+        self.path.write_bytes(encode(changed))
+        self.assertEqual(self.bind_review()()["checks"], [retry])
+        self.assertEqual(resume(), {"status": "profile_mismatch"})
+        self.path.write_bytes(encode(changed | dict(profile_sha256=assigned)))
+        self.assertEqual(resume(), {"status": "profile_mismatch"})
+        self.path.write_bytes(original + b"\n")
+        self.assertEqual(resume(), {"status": "profile_mismatch"})
+        self.path.unlink()
+        self.assertEqual(resume(), {"status": "invalid_input"})
+        self.path.write_bytes(original)
+        self.assertEqual(resume(), plan)
+
+        self.post("review", version=3, request_id="withdraw-link", id=self.link_id,
+                  revision=2, state="withdrawn")
+        fresh = resume()
+        self.assertEqual((fresh["profile_sha256"], fresh["commit"]), (assigned, self.head))
+        self.assertEqual([x["action"] for x in fresh["checks"]], ["request_support"]*2)
+        self.assertNotIn(self.link_id, repr(fresh))
+        self.assertNotIn(self.t.key, repr(fresh))
+        config.write_bytes(encode(self.t.cfg | dict(token="x"*43)))
+        self.assertEqual(resume(), {"status": "denied"})
+        config.unlink()
+        self.assertEqual(resume(), {"status": "unverified"})
+        config.write_bytes(encode(self.t.cfg))
+        self.t.stop()
+        self.assertEqual(resume(), {"status": "unverified"})
+
+    def test_profile_option_fails_closed_without_echoing_arguments(self):
+        self.integrate(self.head)
+        command = self._command(self.client, "qa", None)
+        digest = sha256(encode(self.policy)).hexdigest()
+        flag = "--profile-sha256"
+        for extra in ((flag,), (flag, ""), (flag, digest.upper()), (flag, digest[:-1]),
+                      ("--profile-sha", digest), ("--profile-sha=" + digest,),
+                      (flag, digest, flag, digest), (flag + "=" + "0"*64, flag, digest)):
+            with self.subTest(extra=extra):
+                proc = subprocess.run(command + extra, input=encode(TASK), cwd=HERE, capture_output=True, timeout=10)
+                self.assertEqual(self._result(proc, failure=True), {"status": "invalid_input"})
+
+        args = self.review_args()
+        with patch.object(subprocess, "run", side_effect=AssertionError):
+            args.profile_sha256 = "0"*64
+            self.assertEqual(review.run(args, encode(TASK)), {"status": "profile_mismatch"})
+            args.profile_sha256 = ""
+            self.assertEqual(review.run(args, encode(TASK)), {"status": "invalid_input"})
 
     def test_bound_review_across_sessions(self):
         self.integrate(self.head)
@@ -274,7 +360,7 @@ class LocalReview(HandoffFixture, unittest.TestCase):
 
     def review_args(self):
         return unittest.mock.Mock(data=self.client, profile=self.path, role="review", commit=self.head,
-                                  project="test", repository="org/web")
+                                  project="test", repository="org/web", profile_sha256=None)
 
     def test_replacing_the_profile_cannot_change_the_selected_mapping_mid_read(self):
         self.integrate(self.head)
@@ -297,18 +383,22 @@ class LocalReview(HandoffFixture, unittest.TestCase):
                 raise subprocess.TimeoutExpired(command, 30)
             return run(command, **options)
 
-        for fail in (False, True):
+        args = self.review_args()
+        for expected, fail in product((None, sha256(original).hexdigest()), (False, True)):
+            args.profile_sha256 = expected
             self.path.write_bytes(original)
             with patch.object(subprocess, "run", swap):
-                outcome = review.run(self.review_args(), encode(TASK))
+                outcome = review.run(args, encode(TASK))
             self.assertFalse(copies[-1].parent.exists())
             if fail:
                 self.assertEqual(outcome, {"status": "unverified"})
             else:
+                self.assertEqual(outcome.get("profile_sha256"), expected)
                 self.assertEqual(outcome["subject"]["id"], self.route)
                 self.assertEqual(outcome["checks"][0]["action"], "review_with_evidence")
         self.assertNotIn(self.t.key, repr(review.run(self.review_args(), encode(TASK))))
-        self.assertNotEqual(copies[0], copies[1])
+        self.assertEqual(review.run(args, encode(TASK)), {"status": "profile_mismatch"})
+        self.assertEqual(len(set(copies)), 4)
 
     def test_incoherent_cli_response_discards_the_whole_plan(self):
         self.integrate(self.head)

@@ -488,6 +488,24 @@ La salida 0 con `status=planned` indica que hay un plan de revisión. Comprueba 
 
 Con salida 1, `invalid_input`, `denied` o `unverified` requieren corregir la entrada, el acceso o la lectura y repetir desde la tarea. Descarta los resultados previos. Protege la salida como datos del proyecto y evita volcarla al registro de CI. Este paso solo consulta y conserva los límites del relevo de un salto y del acceso local a todo el proyecto. El ejecutor sigue siendo responsable de acreditar el objetivo, el estado del código y los permisos. Repite la consulta antes de actuar. El plan deja pendientes la comprobación, el cumplimiento, el despliegue y la aceptación.
 
+### Exigir el perfil asignado
+
+Si una sesión debe comprobar qué perfil produjo las obligaciones, el ejecutor de confianza le facilita por separado la huella SHA-256 de los bytes del perfil asignado. Fija `HUELLA` desde esa asignación independiente, con 64 dígitos hexadecimales en minúsculas. Calcularla al retomar a partir del archivo que se va a comprobar permitiría sustituir el perfil y su referencia a la vez. No tomes la huella del propio perfil, del repositorio revisado ni de una respuesta anterior.
+
+```sh
+python3 -B -E -s -S "$CLIENTE/review.py" --data "$DATOS" --profile "$PERFIL" \
+  --profile-sha256 "$HUELLA" --project test --repository org/web --role qa \
+  --commit "$COMMIT" < tarea.json
+```
+
+El cliente compara la huella antes de consultar el servicio. Usa la misma captura para la comparación, la selección y la consulta. Incluso un salto de línea cambia la huella.
+
+- Antes de entregar citas, exige salida 0 y un solo documento JSON con `status=planned`, `schema=2` y `profile_sha256` idéntica a la huella asignada. Comprueba también tarea, ámbito, rol, operación, commit y cada obligación. El resultado acredita los bytes usados bajo confianza en el ejecutor. La autoridad del perfil, los permisos y la vigencia del respaldo se comprueban por separado.
+- Sin la opción se conserva `schema=1` sin `profile_sha256`. Ese plan carece de verificación del perfil. Si la sesión la exige, descarta el resultado y solicita al ejecutor que prepare una llamada con la huella. Rechaza también cualquier respuesta incompleta, discordante o de otra versión.
+- Con salida 1, `profile_mismatch` indica que los bytes difieren de la asignación. Revisa la versión y la entrega del archivo. `invalid_input` incluye el perfil ausente, la tarea inválida y la opción abreviada, repetida o con valor incorrecto. `denied` exige revisar el acceso. `unverified` puede deberse a la configuración local ausente, al servicio o a la lectura. El estado por sí solo no identifica la causa. Ante cualquier fallo descarta las citas, corrige el problema y repite desde la tarea original, sin omitir la verificación.
+
+Para reproducir el relevo de QA con datos ficticios y los tres repositorios hermanos, ejecuta desde la raíz del cliente `python3 -B -m unittest -v test_review`. En PUT /preferences el perfil asignado pide revisar reintentos con evidencia y solicitar apoyo para privacidad. El ensayo cambia el perfil por otro que omite privacidad, altera solo el formato, retira el vínculo del servicio sin cambiar el commit y comprueba también denegación e indisponibilidad.
+
 ## Retomar la revisión en otra herramienta
 
 1. Ofrece [revisar-commit](skills/revisar-commit/SKILL.md) desde una instalación de confianza del cliente. En cada herramienta, registra el directorio `skills/revisar-commit` en su catálogo de usuario o de sesión. Si admite enlaces, enlaza ese directorio como `revisar-commit` dentro de su ruta de skills. Abre una sesión limpia y verifica el nombre y la procedencia. Si solo admite lectura explícita, facilita la ruta absoluta de ese mismo `SKILL.md`. Distingue la carga manual del descubrimiento automático. El repositorio revisado no necesita ninguna carpeta adicional.

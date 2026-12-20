@@ -1,6 +1,20 @@
 """Plan a review for a caller-supplied commit. A matching inventory alone is insufficient."""
 from dataclasses import dataclass
+from hashlib import sha256
 import re
+
+
+class ProfileMismatch(ValueError):
+    """The supplied profile differs from the executor's assignment."""
+
+
+def verify_profile(content: bytes, expected: str) -> str:
+    if not isinstance(content, bytes) or not isinstance(expected, str) or not re.fullmatch(r"[a-f0-9]{64}", expected):
+        raise ValueError("invalid profile verification input")
+    actual = sha256(content).hexdigest()
+    if actual != expected:
+        raise ProfileMismatch()
+    return actual
 
 
 @dataclass(frozen=True)
