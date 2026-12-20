@@ -536,8 +536,37 @@ Un rechazo devuelve únicamente el estado. `profile_mismatch` indica discrepanci
 
 La huella identifica el perfil. El filtro puede aceptar una respuesta antigua o fabricada que sea internamente coherente y corresponda al mismo encargo. El ejecutor debe controlar la invocación, garantizar el origen del resultado y volver a consultar el servicio antes de actuar. El agente interpreta el respaldo y propone su propia prueba. La verificación no acredita cumplimiento ni sustituye esa valoración.
 
+### Observar intentos de revisión en el host
+
+`bind_review` sigue sin emitir eventos. Para distinguir dos llamadas con el mismo plan de un reenvío del mismo evento, el host puede optar por [`bind_observed_review`](review_observation.py). Este ejemplo guarda los eventos en memoria durante una prueba local.
+
+```python
+from review_observation import bind_observed_review
+
+eventos = []
+host = bind_observed_review(
+    observe=eventos.append,
+    task=tarea, profile=perfil, profile_path=ruta_perfil, profile_sha256=huella,
+    data=datos, project="test", repository="org/web", role="qa", commit=commit,
+)
+review_commit = host.review_commit
+```
+
+Registra solo `review_commit()` y conserva los controles de acceso anteriores. Guarda en privado la correspondencia entre `host.binding_id` y el encargo. Cada vinculación genera un identificador nuevo incluso si repites los datos. Mantén el objeto, el observador y los eventos fuera del alcance del agente.
+
+Cada llamada intenta emitir dos diccionarios de esquema `schema=1`. Los tres identificadores son UUID aleatorios de versión 4 en hexadecimal. El inicio (`phase="started"`) y el final (`phase="finished"`) comparten `binding_id` y un `attempt_id` nuevo por llamada. Cada emisión lleva su propio `event_id` y el instante `at` en UTC (ISO 8601). Si reenvías un evento, conserva su `event_id` para deduplicarlo. El final añade dos campos.
+
+* `duration_ns` mide con reloj monotónico la ejecución de la operación ligada, excluidos los callbacks.
+* `outcome` indica el resultado local (`planned`, `invalid_input`, `profile_mismatch`, `denied` o `unverified`). `planned` incluye planes que piden respaldo. Una excepción inesperada de la operación se propaga y se intenta informar `failed`. También se usa `failed` ante un estado desconocido.
+
+El observador es una función síncrona de confianza que recibe un diccionario y devuelve `None`. Debe terminar rápido y admitir llamadas concurrentes. Se ejecuta en el hilo de quien llama y puede bloquearlo. Los eventos de intentos simultáneos pueden intercalarse. Agrúpalos por identificadores, sin depender del orden ni del reloj civil. Crea una vinculación por proceso y encargo.
+
+Si el observador lanza una excepción ordinaria o devuelve otro valor, `host.degraded` queda en `True` para esa vinculación. También avisa de fallos locales al preparar los eventos. No se repite la lectura ni se adjuntan diagnósticos al resultado. Las interrupciones del proceso pueden dejar un intento sin final. El indicador no detecta pérdidas silenciosas ni garantiza entrega.
+
+El cliente no almacena ni envía estos eventos por su cuenta. El host controla la finalidad, los destinatarios, la retención y el borrado, también para los identificadores y tiempos que permiten relacionar actividad. Esta observación opcional no sirve como auditoría obligatoria ni demuestra recepción, uso o efecto en el agente.
+
 ### Ensayo local sin cuenta
 
-Con los tres repositorios hermanos, desde la raíz del cliente ejecuta `python3 -B -m unittest -v test_review_tool test_review_consumer test_review`. Se usan datos ficticios en un Git temporal y un servicio de bucle local. [`BoundTool`](test_review_tool.py) compara QA e Ingeniería y distingue PUT de GET en `/preferences`. Tras retirar el vínculo, la misma operación conserva las dos obligaciones de QA y pide respaldo para ambas. También se prueban cambios de perfil y acceso, vencimiento del plazo, caída del servicio y salidas alteradas antes de la entrega.
+Con los tres repositorios hermanos, desde la raíz del cliente ejecuta `python3 -B -m unittest -v test_review_observation test_review_tool test_review_consumer test_review`. Se usan datos ficticios en un Git temporal y un servicio de bucle local. [`BoundTool`](test_review_tool.py) compara QA e Ingeniería y distingue PUT de GET en `/preferences`. Tras retirar el vínculo, la misma operación conserva las dos obligaciones de QA y pide respaldo para ambas. También se prueban cambios de perfil y acceso, vencimiento del plazo, caída del servicio y salidas alteradas antes de la entrega.
 
 Para evaluar cada herramienta por separado verifica si descubrió la skill, si invocó la operación, qué citas y motivos recibió, cómo los interpretó y qué acción propuso. Distingue también qué llegó a ejecutar. El ensayo automático no evalúa modelos, aislamiento entre usuarios ni la utilidad de la recomendación para una persona.
