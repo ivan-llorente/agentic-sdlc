@@ -515,29 +515,20 @@ Para reproducir el relevo de QA con datos ficticios y los tres repositorios herm
 
 ### Verificar antes de entregar
 
-Ejemplo para QA con el proyecto de la [tarea de ejemplo](#reanudar-una-tarea-en-otro-cliente). Ejecútalo en un intérprete y un directorio de confianza con los módulos del cliente disponibles. Las rutas son objetos `Path` absolutos bajo control del ejecutor. `tarea` y `perfil` son los bytes asignados. `huella` y `commit` son cadenas obtenidas del encargo, nunca de la salida del proceso. Solo la función devuelta se registra en la herramienta.
+En el proceso de confianza, usa [`bind_review`](review_tool.py) con los datos de la [tarea de ejemplo](#reanudar-una-tarea-en-otro-cliente). `tarea` y `perfil` son los bytes originales asignados. Obtén `huella` y `commit` por el canal independiente del encargo. Usa objetos `Path` absolutos para el directorio de datos y el archivo de perfil. Mantén el intérprete, el entorno, los módulos importados y las rutas bajo control del ejecutor, fuera del repositorio revisado.
 
 ```python
-import subprocess
-import sys
-from review_consumer import consume
+from review_tool import bind_review
 
-def preparar(cliente, datos, ruta_perfil, tarea, perfil, huella, commit):
-    orden = [sys.executable, "-B", "-E", "-s", "-S", cliente / "review.py",
-             "--data", datos, "--profile", ruta_perfil, "--profile-sha256", huella,
-             "--project", "test", "--repository", "org/web", "--role", "qa", "--commit", commit]
-
-    def review_commit():
-        try:
-            proceso = subprocess.run(orden, input=tarea, cwd=cliente, capture_output=True, timeout=40)
-        except (OSError, ValueError, subprocess.SubprocessError):
-            return {"status": "unverified"}
-        return consume(task=tarea, profile=perfil, profile_sha256=huella, commit=commit,
-                       project="test", repository="org/web", role="qa", stdout=proceso.stdout,
-                       stderr=proceso.stderr, returncode=proceso.returncode)
-
-    return review_commit
+review_commit = bind_review(
+    task=tarea, profile=perfil, profile_path=ruta_perfil, profile_sha256=huella,
+    data=datos, project="test", repository="org/web", role="qa", commit=commit,
+)
 ```
+
+Registra únicamente la función devuelta como `review_commit`, sin argumentos. Comprueba los permisos y la vigencia de la asignación **en cada invocación** antes de llamarla. Si cambia la tarea, el objetivo, el perfil o el rol, retira la operación anterior y crea otra con la nueva asignación. El rol determina las comprobaciones, sin conceder acceso. El host debe aislar al agente del proceso Python y de los datos del ejecutor.
+
+Cada llamada inicia el `review.py` de la misma instalación con un plazo de 40 segundos. El cliente vuelve a abrir el perfil, verifica sus bytes contra la huella y consulta el servicio local. La operación pasa el resultado íntegro de ese proceso a `consume` junto con la asignación original. No admite importar paquetes ni elegir otro ejecutable. Si se agota el plazo, devuelve solo `{"status": "unverified"}`. Descarta el plan anterior incluso si el encargo sigue siendo el mismo.
 
 El consumidor exige una única respuesta JSON UTF-8 de hasta 4 MiB, sin claves duplicadas y con salida de diagnóstico vacía. Con código 0 contrasta el esquema, la huella, el objetivo y todas las prácticas aplicables en orden. Comprueba también las acciones y la coherencia de las citas. Una acción de revisión sin evidencia invalida todo el plan. El filtro conserva las abstenciones válidas.
 
@@ -547,6 +538,6 @@ La huella identifica el perfil. El filtro puede aceptar una respuesta antigua o 
 
 ### Ensayo local sin cuenta
 
-Con los tres repositorios hermanos, desde la raíz del cliente ejecuta `python3 -B -m unittest -v test_review_consumer test_review`. Se usan datos ficticios en un Git temporal y un servicio de bucle local. La prueba `LocalDelivery` contrasta las citas de PUT /preferences, retira el vínculo en el servicio y repite la llamada para comprobar que ambas obligaciones piden respaldo. Comprueba también denegación y caída del servicio. Los casos sin servicio alteran la respuesta antes de la entrega.
+Con los tres repositorios hermanos, desde la raíz del cliente ejecuta `python3 -B -m unittest -v test_review_tool test_review_consumer test_review`. Se usan datos ficticios en un Git temporal y un servicio de bucle local. [`BoundTool`](test_review_tool.py) compara QA e Ingeniería y distingue PUT de GET en `/preferences`. Tras retirar el vínculo, la misma operación conserva las dos obligaciones de QA y pide respaldo para ambas. También se prueban cambios de perfil y acceso, vencimiento del plazo, caída del servicio y salidas alteradas antes de la entrega.
 
 Para evaluar cada herramienta por separado verifica si descubrió la skill, si invocó la operación, qué citas y motivos recibió, cómo los interpretó y qué acción propuso. Distingue también qué llegó a ejecutar. El ensayo automático no evalúa modelos, aislamiento entre usuarios ni la utilidad de la recomendación para una persona.
