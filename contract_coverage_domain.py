@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import re
 
 from contract_domain import Inventory
+from sync_domain import Mark, commit_id
 
 
 @dataclass(frozen=True, repr=False)
@@ -36,6 +37,47 @@ class Coverage:
     @property
     def complete(self):
         return self.inventory == "verified" and self.attributed and self.query == "complete"
+
+
+@dataclass(frozen=True, repr=False)
+class IntegrationTarget:
+    """Independent host evidence for the repository within the assigned project."""
+    repository: str
+    revision: str
+    generation: int
+
+    def valid(self):
+        return (type(self.repository) is str and self.repository.isprintable()
+                and bool(self.repository.strip()) and len(self.repository) <= 500
+                and commit_id(self.revision) and bool(self.revision.strip("0"))
+                and type(self.generation) is int and 1 <= self.generation < 2**53)
+
+
+@dataclass(frozen=True)
+class ContractUse:
+    coverage: Coverage
+    integration: str = "unverified"
+
+    @property
+    def for_history(self):
+        return self.coverage.complete
+
+    @property
+    def for_integration(self):
+        return self.coverage.complete and self.integration == "verified"
+
+
+def decide_use(coverage: Coverage, scope: Scope, target: IntegrationTarget | None,
+               observed: Mark | None, guard: int | None) -> ContractUse:
+    """Require the same integration in the mandate, sync state and guarded batch."""
+    if (not coverage.complete or type(target) is not IntegrationTarget or not target.valid()
+            or observed is None or not commit_id(observed.source_revision)
+            or not observed.source_revision.strip("0") or type(guard) is not int or not 1 <= guard < 2**53):
+        return ContractUse(coverage)
+    matches = (scope.repository == target.repository
+               and scope.revision == observed.source_revision == target.revision
+               and guard == observed.generation == target.generation)
+    return ContractUse(coverage, "verified" if matches else "mismatch")
 
 
 def compare_inventory(expected, actual: Inventory):

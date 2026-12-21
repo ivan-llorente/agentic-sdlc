@@ -1,7 +1,8 @@
 """Local cross-check of trusted artifacts. No Git, service calls, writes or credentials."""
 import re
 
-from contract_coverage_domain import Claim, Coverage, Scope, compare_inventory, reconcile
+from contract_coverage_domain import (Claim, ContractUse, Coverage, IntegrationTarget, Scope,
+                                      compare_inventory, decide_use, reconcile)
 from contract_domain import Document, Inventory, Operation
 from contract_producer import Prepared, TRANSLATOR, _digest, _item, parse_practice
 from find_command import exact, validate
@@ -80,7 +81,7 @@ def _attribution(scope, report, batch, receipt, sync):
     if guard and (not integration or integration.generation < guard
                   or integration.generation == guard and integration.source_revision != scope.revision):
         raise ValueError()
-    return row
+    return row, integration, guard
 
 
 def _observed(item, p):
@@ -101,21 +102,30 @@ def _observed(item, p):
 def assess(scope: Scope, *, expected: tuple[tuple[str, str], ...] | None, profile: bytes,
            prepared: Prepared, receipt: bytes, sync: bytes, result: bytes) -> Coverage:
     """Compare an independent manifest with prepare() and three authorized JSON responses."""
+    return assess_use(scope, expected=expected, profile=profile, prepared=prepared, receipt=receipt,
+                      sync=sync, result=result).coverage
+
+
+def assess_use(scope: Scope, *, expected: tuple[tuple[str, str], ...] | None, profile: bytes,
+               prepared: Prepared, receipt: bytes, sync: bytes, result: bytes,
+               target: IntegrationTarget | None = None) -> ContractUse:
+    """Assess historical coverage and suitability for a separately supplied integration."""
     progress = Coverage()
     try:
         actual, report, batch, query = _preparation(scope, profile, prepared)
         inventory = compare_inventory(expected, actual)
         progress = Coverage(inventory)
-        row = _attribution(scope, report, batch, receipt, sync)
+        row, integration, guard = _attribution(scope, report, batch, receipt, sync)
         progress = Coverage(inventory, True)
         page = decode(result, 4 * 1024 * 1024)
         validate(page, scope.project, query)
         if page["version"] != row["version"]:
-            return progress
+            return ContractUse(progress)
         claims = {Claim((op.method, op.path), _item(actual.practice, doc, op)["source"], scope.producer,
                         scope.revision, row["id"], row["received_at"], row["version"])
                   for doc in actual.documents for op in doc.operations}
         observed = tuple(_observed(item, actual.practice) for item in page["items"])
-        return reconcile(inventory, scope.producer, row["id"], claims, observed, page["more"])
+        coverage = reconcile(inventory, scope.producer, row["id"], claims, observed, page["more"])
+        return decide_use(coverage, scope, target, integration, guard)
     except (ValueError, KeyError, TypeError, RecursionError, OverflowError, AttributeError):
-        return progress
+        return ContractUse(progress)

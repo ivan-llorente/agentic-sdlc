@@ -7,14 +7,26 @@ import secrets
 import unittest
 from uuid import uuid4
 
-from contract_coverage import Scope, assess
-from contract_coverage_domain import Claim, Coverage, reconcile
+from contract_coverage import IntegrationTarget, Scope, assess, assess_use
+from contract_coverage_domain import Claim, ContractUse, Coverage, decide_use, reconcile
 from contract_producer import _encode
+from sync_domain import Mark
 import test_contract_producer as fixtures
 from test_contract_producer import encode, profile, spec
 
 
 class Evidence(unittest.TestCase):
+    def test_empty_inventory_and_all_three_integration_marks(self):
+        scope = Scope("test", "org/web", "contracts", "interfaces", "route", "a"*40)
+        target = IntegrationTarget(scope.repository, scope.revision, 3)
+        full = Coverage("verified", True, "complete", 0)
+        observed = Mark(scope.revision, 3)
+        self.assertTrue(decide_use(full, scope, target, observed, 3).for_integration)
+        for mark, guard in [(observed, 1), (Mark(scope.revision, 4), 3), (Mark("b"*40, 3), 3)]:
+            self.assertEqual(decide_use(full, scope, target, mark, guard), ContractUse(full, "mismatch"))
+        for mark, guard in [(None, 3), (observed, None), (observed, True), (Mark("invalid", 3), 3)]:
+            self.assertEqual(decide_use(full, scope, target, mark, guard), ContractUse(full))
+
     def test_only_unique_attributed_operations_are_witnesses(self):
         item = Claim(("GET", "/x"), "source", "api", "commit", "id", "instant", 2)
         def compare(*observations):
@@ -62,12 +74,89 @@ class CoverageAtCommit(fixtures.GitFixture, unittest.TestCase):
         self.assertEqual(replay, dict(receipt, replayed=True))
         return encode(receipt)
 
-    def inputs(self, *, limit=5, **changes):
+    def inputs(self, *, limit=5, integration_generation=None, **changes):
         config = encode(dict(profile(), reads=dict(type="route", limit=limit), **changes))
-        prepared = self.read(profile=config)
+        prepared = self.read(profile=config, integration_generation=integration_generation)
         receipt = self.submit(prepared)
         return dict(scope=self.scope, expected=self.expected, prepared=prepared, profile=config,
                     receipt=receipt, sync=self.sync(), result=encode(self.command("find", "--stdin", data=prepared.query)))
+
+    def integrate(self, target):
+        self.post("integrations", version=2, request_id=f"step-{target.generation}", source="fixture",
+                  repository=target.repository, source_revision=target.revision, generation=target.generation - 1)
+
+    def test_advance_and_return_to_same_commit_preserve_only_history(self):
+        a = IntegrationTarget("org/web", self.head, 1)
+        self.integrate(a)
+        args = self.inputs(integration_generation=1)
+        full = assess(**args)
+        verified = assess_use(**args, target=a)
+        self.assertEqual(verified, ContractUse(full, "verified"))
+        self.assertTrue(verified.for_history and verified.for_integration)
+        b = replace(a, revision=self.commit(spec(), spec("put")), generation=2)
+        returned = replace(a, generation=3)
+        for target in (b, returned):
+            self.integrate(target)
+            now = dict(args, sync=self.sync())
+            self.assertEqual(assess(**now), full)
+            for requested in (target, a):
+                decision = assess_use(**now, target=requested)
+                self.assertEqual(decision, ContractUse(full, "mismatch"))
+                self.assertTrue(decision.for_history)
+                self.assertFalse(decision.for_integration)
+            self.assertEqual(assess_use(**args, target=target), ContractUse(full, "mismatch"))
+
+        # A new reading (generation 2) is conditioned on the return to A (integration 3).
+        prepared = self.read(profile=args["profile"], request_id="refresh", generation=1,
+                             previous_report=args["prepared"].report, integration_generation=3)
+        receipt = self.submit(prepared)
+        fresh = dict(args, prepared=prepared, receipt=receipt, sync=self.sync(),
+                     result=encode(self.command("find", "--stdin", data=prepared.query)))
+        self.assertTrue(assess_use(**fresh, target=returned).for_integration)
+        self.assertFalse(assess_use(**fresh, target=a).for_integration)
+        self.assertFalse(assess_use(**dict(args, sync=fresh["sync"]), target=returned).for_history)
+
+    def test_invalid_missing_or_different_host_target_and_incomplete_evidence(self):
+        target = IntegrationTarget("org/web", self.head, 1)
+        self.integrate(target)
+        args = self.inputs(integration_generation=1)
+        full = assess(**args)
+        self.assertEqual(assess_use(**args), ContractUse(full))
+        invalid = [None, {}, replace(target, repository=""), replace(target, revision="private-name"),
+                   replace(target, revision="0"*40), replace(target, generation=True),
+                   replace(target, generation=0), replace(target, generation=2**53)]
+        for reference in invalid:
+            self.assertEqual(assess_use(**args, target=reference), ContractUse(full))
+        for reference in (replace(target, repository="private-name"), replace(target, revision="b"*40),
+                          replace(target, generation=2)):
+            decision = assess_use(**args, target=reference)
+            self.assertEqual(decision, ContractUse(full, "mismatch"))
+            self.assertNotIn("private-name", repr((decision, reference)))
+        state = json.loads(args["sync"])
+        for change in (dict(expected=None), dict(receipt=None), dict(result=None),
+                       dict(sync=encode(dict(state, integration=None))),
+                       dict(sync=encode(dict(state, reading=dict(state["reading"], generation=2))))):
+            evidence = args | change
+            decision = assess_use(**evidence, target=target)
+            self.assertEqual(decision, ContractUse(assess(**evidence)))
+            self.assertFalse(decision.for_history or decision.for_integration)
+
+    def test_unguarded_reading_without_then_with_matching_integration(self):
+        args = self.inputs()
+        target = IntegrationTarget("org/web", self.head, 1)
+        full = assess(**args)
+        self.assertTrue(full.complete)
+        self.assertEqual(assess_use(**args, target=target), ContractUse(full))
+        self.integrate(target)
+        self.assertEqual(assess_use(**dict(args, sync=self.sync()), target=target), ContractUse(full))
+
+    def test_truncated_query_blocks_both_uses_even_with_matching_integration(self):
+        target = IntegrationTarget("org/web", self.head, 1)
+        self.integrate(target)
+        args = self.inputs(integration_generation=1, limit=1)
+        decision = assess_use(**args, target=target)
+        self.assertEqual(decision, ContractUse(Coverage("verified", True, "truncated", 1)))
+        self.assertFalse(decision.for_history or decision.for_integration)
 
     def test_exact_inventory_replay_and_missing_or_wrong_independent_evidence(self):
         args = self.inputs()

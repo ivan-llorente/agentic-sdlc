@@ -312,6 +312,26 @@ Usa solo `complete` del resultado para afirmar cobertura del encargo. Con el lí
 
 La comparación presupone artefactos íntegros de confianza. Las respuestas proceden de instantes distintos. El resultado se limita al inventario y corte indicados, sin garantía criptográfica o atómica de vigencia, integración, despliegue, uso o unicidad global. Ejecuta `python3 -B -m unittest -v test_contract_coverage` con el servicio como repositorio hermano.
 
+### ¿Sirve la lectura para la integración solicitada?
+
+El host puede usar `assess_use` con los mismos artefactos. Para evaluar una integración, aporta además el repositorio, el commit completo y la generación de integración que espera en ese proyecto. Obtenlos por un canal de confianza independiente del lote y de las marcas que se evalúan. La generación de lectura del productor lleva otra cuenta.
+
+```python
+from contract_coverage import IntegrationTarget, assess_use
+
+def comprobar_uso(encargo, inventario, perfil, preparado, recibo, marcas, pagina,
+                  repo_esperado, commit_esperado, generacion_esperada):
+    objetivo = IntegrationTarget(repo_esperado, commit_esperado, generacion_esperada)
+    return assess_use(encargo, expected=inventario, profile=perfil, prepared=preparado,
+                      receipt=recibo, sync=marcas, result=pagina, target=objetivo)
+```
+
+- Para el corte histórico, consulta `for_history`. Equivale a `coverage.complete` y conserva el resultado de `assess`. Si solo interesa ese corte, puedes omitir `target`.
+- Para la integración solicitada, exige `for_integration`. Requiere cobertura completa y coincidencia del objetivo, la marca de integración del mismo `/v2/sync` cotejado con el recibo y la revisión y generación de integración que condicionaron el lote.
+- `integration` indica `verified` si coinciden, `mismatch` ante discrepancia y `unverified` si la cobertura es insuficiente o falta evidencia válida, incluida la condición del lote. En los dos últimos casos, detén el uso para esa integración.
+
+Por ejemplo, una lectura completa de A condicionada a la generación 1 sirve para A en la generación 1. Si se registra B en la 2 y la lectura sigue en A, conserva el valor histórico. Volver a A en la 3 tampoco habilita esa lectura para la nueva integración. Reúne de nuevo las evidencias autorizadas antes de actuar. El cotejo local no comprueba la rama en tiempo real, el despliegue ni el uso de los contratos. Si falla, retira la llamada opcional y deja la integración sin verificar. No amplíes permisos.
+
 ### Límites del traductor
 
 - Lee de 1 a 16 archivos regulares declarados, cada uno de hasta 1 MiB, en un solo commit. Rutas relativas literales de hasta 140 caracteres. Perfil de hasta 64 KiB, catálogo de hasta 4 MiB y lote completo de hasta 64 KiB. No fragmentar el lote.
