@@ -355,6 +355,21 @@ El host de confianza coteja primero la lectura con `assess_use`. Entre el cotejo
 
 El destino controla en exclusiva la integración simulada, las pruebas disponibles y el permiso del ensayo. El bloqueo no abarca Git, el servicio ni credenciales externas. La identidad del actor la aporta el host. Si el destino carece de una operación condicional de confianza, se suspende la actuación. Si el ejemplo permite actuar con datos obsoletos, retíralo y conserva solo la lectura autorizada hasta corregirlo.
 
+### Recuperar el resultado cuando se pierde la respuesta
+
+Ejecuta `python3 -B -m unittest -v test_contract_ack` con los mismos requisitos. En este [ensayo](test_contract_ack.py) otro proceso local controla el estado y atiende las peticiones de una en una. Reserva una clave para el encargo completo, la integración y una observación que cambia al modificar el estado o iniciar otro destino. Antes de actuar, vuelve a comprobar el permiso y la evidencia con el cotejo anterior. El único efecto es añadir esa operación al registro en memoria.
+
+El destino cierra el canal de respuesta antes o después del efecto. En ambos casos el cliente obtiene `unknown`. Para reconciliar, consulta la misma operación en el mismo destino sin cambiar la clave ni la observación.
+
+| Respuesta de la consulta | Qué acredita en el ensayo |
+|---|---|
+| `pending` | Se reservó la clave y aún no hay efecto. El reintento repite las comprobaciones. |
+| `confirmed` | Esa operación ya quedó registrada. Reenviarla devuelve la confirmación sin repetir el efecto. |
+| `absent` | El proceso no conoce la clave. La aceptación de otro encargo no resuelve este intento. |
+| `blocked` o `unknown` | No hay resultado utilizable. Suspende el reintento. Tampoco se puede deducir que el efecto no ocurrió. |
+
+El canal privado de Python une dos procesos de prueba de confianza con datos ficticios. El banco controla los cambios de permiso e integración y cuenta los efectos por separado. Tras revocación, avance o cambio de proceso, la observación anterior queda bloqueada incluso para consultar. El registro desaparece al salir. No hay deduplicación entre procesos, persistencia tras caída ni garantía sobre Git, el servicio o un destino real. Si se pierde el registro, detén la operación y verifica el efecto por otra vía antes de crear otra clave. Retira el ejemplo si admite duplicados, confirma otro encargo o permite consultar sin permiso.
+
 ### Límites del traductor
 
 - Lee de 1 a 16 archivos regulares declarados, cada uno de hasta 1 MiB, en un solo commit. Rutas relativas literales de hasta 140 caracteres. Perfil de hasta 64 KiB, catálogo de hasta 4 MiB y lote completo de hasta 64 KiB. No fragmentar el lote.

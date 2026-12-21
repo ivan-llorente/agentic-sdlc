@@ -102,7 +102,7 @@ class Permission(unittest.TestCase):
         self.assertFalse(state.permits(replace(job, profile=b"other")))
 
 
-class Action(fixtures.GitFixture, unittest.TestCase):
+class ActionFixture(fixtures.GitFixture):
     start_brain = fixtures.Consumption.start_brain
     post = fixtures.Consumption.post
     command = fixtures.Consumption.command
@@ -125,6 +125,8 @@ class Action(fixtures.GitFixture, unittest.TestCase):
         self.checked = self.destination.observe()
         self.assertTrue(eligible(self.job, self.checked))
 
+
+class Action(ActionFixture, unittest.TestCase):
     def blocked(self, observed, request=None):
         self.assertFalse(act(self.job if request is None else request, observed, self.destination))
         self.assertIsNone(self.destination.accepted)
