@@ -347,6 +347,14 @@ Ingeniería calcula el inventario en el commit encargado, comprueba la consulta 
 
 El ensayo cuenta los cambios de una referencia Git desechable cuyo registro conserva todos los eventos. Fuera del ensayo, el host debe aportar una generación fiable por un canal independiente y autorizar cada uso. Si falta la referencia o falla una comprobación, suspende el uso vigente. Los controles dejan una ventana hasta la actuación. Los procesos comparten usuario local y los permisos son de proyecto. Esta prueba deja pendientes el aislamiento frente a código hostil, la identidad de cada persona, el cambio de proveedor de agentes y la ejecución en CI real.
 
+### Comprobar la vigencia al actuar
+
+Ejecuta `python3 -B -m unittest -v test_contract_action` con los mismos requisitos. El [ensayo](test_contract_action.py) prepara una lectura con Git y el servicio local. A partir de ahí simula el destino de Ingeniería en memoria. El único efecto es dejar registrado en ese destino el encargo aceptado junto al repositorio, el commit y la generación.
+
+El host de confianza coteja primero la lectura con `assess_use`. Entre el cotejo y la actuación, las pruebas cambian el encargo, retiran el permiso o las pruebas, cambian de repositorio, avanzan de A a B o vuelven a A. El destino protege con un mismo bloqueo todas esas transiciones y la aceptación. En `accept_if_current` exige la misma instantánea, comprueba el encargo y el permiso vigente y repite el cotejo local antes de registrar el efecto. Incluso restituir un permiso idéntico exige una observación nueva. La lectura histórica autorizada por separado nunca habilita la acción.
+
+El destino controla en exclusiva la integración simulada, las pruebas disponibles y el permiso del ensayo. El bloqueo no abarca Git, el servicio ni credenciales externas. La identidad del actor la aporta el host. Si el destino carece de una operación condicional de confianza, se suspende la actuación. Si el ejemplo permite actuar con datos obsoletos, retíralo y conserva solo la lectura autorizada hasta corregirlo.
+
 ### Límites del traductor
 
 - Lee de 1 a 16 archivos regulares declarados, cada uno de hasta 1 MiB, en un solo commit. Rutas relativas literales de hasta 140 caracteres. Perfil de hasta 64 KiB, catálogo de hasta 4 MiB y lote completo de hasta 64 KiB. No fragmentar el lote.
