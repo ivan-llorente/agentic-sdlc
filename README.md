@@ -332,6 +332,21 @@ def comprobar_uso(encargo, inventario, perfil, preparado, recibo, marcas, pagina
 
 Por ejemplo, una lectura completa de A condicionada a la generación 1 sirve para A en la generación 1. Si se registra B en la 2 y la lectura sigue en A, conserva el valor histórico. Volver a A en la 3 tampoco habilita esa lectura para la nueva integración. Reúne de nuevo las evidencias autorizadas antes de actuar. El cotejo local no comprueba la rama en tiempo real, el despliegue ni el uso de los contratos. Si falla, retira la llamada opcional y deja la integración sin verificar. No amplíes permisos.
 
+### Relevo de Producto a Ingeniería
+
+Ejecuta `python3 -B -m unittest -v test_contract_relay` con Git y el servicio como repositorio hermano. El [ejemplo](test_contract_relay.py) arranca un proceso en un directorio vacío por consulta. Al cambiar de consumidor reinicia el servicio local sobre los mismos datos para rotar la credencial del proyecto. Cada host de confianza recibe por entrada privada su encargo y los artefactos autorizados del productor, incluido el recibo original. El resultado y la credencial de Producto se quedan fuera del encargo de Ingeniería.
+
+Ingeniería calcula el inventario en el commit encargado, comprueba la consulta y obtiene de nuevo la página y las marcas del servicio. Para usar la integración lee además la referencia Git antes del cotejo con `assess_use` y la comprueba otra vez antes de entregar un resultado favorable.
+
+| Cambio desde la lectura de A en la generación 1 | Resultado para Ingeniería |
+|---|---|
+| Git y el servicio siguen en A, generación 1 | Puede usar la lectura para esa integración. |
+| Git avanza a B o vuelve a A, incluso si el servicio aún indica A en la generación 1 | Suspende el uso vigente. Un encargo histórico autorizado por separado puede acreditar la lectura original. |
+| El productor publica una nueva lectura de A condicionada a la integración 3 | Puede usar la nueva lectura. El recibo antiguo ya no acredita la lectura que devuelve el servicio. |
+| Acceso revocado o recibo ausente | Detiene ambos usos sin revelar contratos ni credenciales. |
+
+El ensayo cuenta los cambios de una referencia Git desechable cuyo registro conserva todos los eventos. Fuera del ensayo, el host debe aportar una generación fiable por un canal independiente y autorizar cada uso. Si falta la referencia o falla una comprobación, suspende el uso vigente. Los controles dejan una ventana hasta la actuación. Los procesos comparten usuario local y los permisos son de proyecto. Esta prueba deja pendientes el aislamiento frente a código hostil, la identidad de cada persona, el cambio de proveedor de agentes y la ejecución en CI real.
+
 ### Límites del traductor
 
 - Lee de 1 a 16 archivos regulares declarados, cada uno de hasta 1 MiB, en un solo commit. Rutas relativas literales de hasta 140 caracteres. Perfil de hasta 64 KiB, catálogo de hasta 4 MiB y lote completo de hasta 64 KiB. No fragmentar el lote.
