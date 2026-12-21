@@ -95,6 +95,37 @@ Al abrir, el adaptador registra un token opaco para esa instancia, encargo y rev
 
 El bloqueo local protege la captura de la revisión y su comprobación. La confirmación solo vale en el instante de comprobar. El ejercicio usa datos ficticios en un proceso de confianza. Quedan fuera la autenticación, el aislamiento entre procesos, los cambios posteriores a la confirmación, la entrega distribuida y la validación con Soporte. Ante cualquier fallo, detener la incorporación y repetir las pruebas tras corregirlo. El ejemplo de terminal sigue usando el proveedor original.
 
+### Renovar desde una sola decisión de acceso
+
+[DecisionHost](decisions.py) ofrece el mismo puerto de lectura con una fuente local de decisiones completas. Plataforma prepara de antemano un catálogo sintético de parejas autorizadas. Solo el responsable de la fuente elige la entrada vigente o la retira. El proceso que renueva recibe la emisión completa. Soporte recibe únicamente el informe de su encargo.
+
+Desde la raíz, ejecuta las [pruebas de procedencia](test_decisions.py) y este ejemplo.
+
+```sh
+python3 -B -m unittest -v exploration.test_decisions
+python3 -B - <<'PY'
+from exploration.application import reopen
+from exploration.decisions import AccessDecision, DecisionHost
+from exploration.example import DRAFT, GUIDE, SUPPORT
+from exploration.synthetic import Grant, Mandate
+
+permiso = Grant(SUPPORT, GUIDE.source, GUIDE.scope, GUIDE.revision, GUIDE.cut, True, True)
+entrada = AccessDecision(7, (Mandate(SUPPORT, DRAFT),), (permiso,))
+host = DecisionHost((GUIDE,), {"guia": entrada})
+emitida = host.issue(0, "guia")
+vigente = host.renew(1, emitida)
+assert reopen(SUPPORT, host)["estado"] == "preliminar"
+host.withdraw(vigente)
+assert reopen(SUPPORT, host) == {"estado": "no_disponible"}
+PY
+```
+
+La versión de una ficha puede repetirse. Cada `issue` crea una identidad nueva y retira inmediatamente la entrega anterior. Para renovar se exige esa misma emisión vigente de esa instancia. El proveedor toma ambos conjuntos del catálogo. Una copia, una pareja recompuesta o una emisión anterior fallan aunque coincidan versiones y valores. Volver a elegir una entrada retirada tampoco recupera sus tokens.
+
+La revisión del host empieza en cero y avanza con cada operación de escritura sobre la revisión vigente. Una revisión obsoleta produce `RuntimeError` sin afectar al ganador. Una clave desconocida o una decisión inválida sobre la revisión vigente producen `ValueError`, retiran la autoridad y suspenden la entrega. Para recuperar el acceso, el responsable vuelve a comprobar la decisión, emite una entrada autorizada sobre la revisión actual y la renueva. Se exige una nueva apertura.
+
+La prueba presupone un proceso de confianza. El host garantiza que cada entrada inicial corresponde a una decisión íntegra, mantiene el historial, restringe los escritores y refleja toda retirada a tiempo. Debe usar esta instancia para abrir y confirmar cada entrega, sin vías paralelas con el proveedor de prueba anterior. La identidad solo vale en memoria. Siguen pendientes la autorización real, la entrega entre procesos y el contraste con Soporte. Ante una exposición, detener la entrega, retirar esta vía y avisar al responsable.
+
 ## Añadir una pregunta
 
 El integrador prepara una `Question` con ámbito, clave, pregunta, objetivo, próxima comprobación, responsable posible y enlaces. El `Mandate` autoriza sus textos para un encargo concreto. Si dependen de otras evidencias, hay que declarar **todas** en `requires`. Si falta alguna o ha quedado desactualizada, se omite esa propuesta. Una tupla vacía significa que los textos están autorizados por derecho propio. Siempre se exige al menos un enlace respaldado.
