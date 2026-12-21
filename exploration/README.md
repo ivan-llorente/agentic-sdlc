@@ -70,6 +70,20 @@ El banco compara la salida completa de `reopen` con la obtenida al entregarle di
 
 Si aparece algún código o se interrumpe la prueba, detén la incorporación del adaptador y repite el banco tras corregirlo. El banco omite mensajes de excepción y contenido del informe. Ejecuta solo código local de confianza, sin registros propios, servicios, credenciales ni datos personales. El banco no aísla el código de la fábrica. Superarlo acredita estos ejemplos observables. Quedan pendientes la seguridad y la concurrencia en el entorno real, la comprobación de los historiales de origen y la validación con Soporte.
 
+### Ensayar cambios de acceso durante la entrega
+
+[SnapshotProvider](snapshot.py) es un segundo adaptador en memoria. Comparte las fichas de prueba `Grant` y `Mandate` con el banco. Calcula su propia vista y deja la síntesis en `reopen`. Desde la raíz, ejecuta las [pruebas del adaptador](test_snapshot.py), que incluyen `verify(SnapshotProvider)` y la carga en orden inverso.
+
+```sh
+python3 -B -m unittest -v exploration.test_snapshot
+```
+
+El host de confianza fija el historial completo al crear cada instancia. Cada asignación válida a `grants` o `questions` publica una instantánea inmutable y avanza la revisión de acceso de toda la instancia, incluso si la vista visible queda igual. Cada asignación es independiente. El host debe suspender las entregas si necesita cambiar ambas a la vez o si falla una actualización. Para sustituir el historial debe retirar el proveedor anterior y crear otro.
+
+Al abrir, el adaptador registra un token opaco para esa instancia, encargo y revisión. Si el host retira y restaura un permiso o mandato antes de la comprobación, `reopen` devuelve solo `no_disponible`. Hay que volver a abrir. Los controles comprueban también que una denegación prevalece en ambos órdenes y que ocultar un vaciado seguido de fallo no recupera datos retirados.
+
+El bloqueo local protege la captura de la revisión y su comprobación. La confirmación solo vale en el instante de comprobar. El ejercicio usa datos ficticios en un proceso de confianza. Quedan fuera la autenticación, el aislamiento entre procesos, los cambios posteriores a la confirmación, la entrega distribuida y la validación con Soporte. Ante cualquier fallo, detener la incorporación y repetir las pruebas tras corregirlo. El ejemplo de terminal sigue usando el proveedor original.
+
 ## Añadir una pregunta
 
 El integrador prepara una `Question` con ámbito, clave, pregunta, objetivo, próxima comprobación, responsable posible y enlaces. El `Mandate` autoriza sus textos para un encargo concreto. Si dependen de otras evidencias, hay que declarar **todas** en `requires`. Si falta alguna o ha quedado desactualizada, se omite esa propuesta. Una tupla vacía significa que los textos están autorizados por derecho propio. Siempre se exige al menos un enlace respaldado.
