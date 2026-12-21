@@ -1,5 +1,7 @@
 # Reabrir una exploración
 
+Para comparar la lectura directa y el informe con Soporte, consulta la [guía del ejercicio](ejercicio.md).
+
 Desde la raíz del repositorio, con Python 3.11 o posterior y su biblioteca estándar, ejecuta cada ejemplo en un proceso nuevo.
 
 ```sh
