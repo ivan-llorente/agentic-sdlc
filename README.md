@@ -289,6 +289,29 @@ El resultado contiene tres documentos JSON en bytes.
 
 Para la siguiente lectura pasa la generación del último recibo, un identificador de petición nuevo y `previous_report` con los bytes del informe aceptado. El informe local permite detectar un cambio accidental de inventario o de correspondencia de campos. No acredita por sí solo la operación anterior. Contrástalo con el recibo, la autorización y la revisión vigente. Cambiar de inventario requiere reconciliar las retiradas potenciales con el operador.
 
+### ¿Cubrió la consulta el inventario encargado?
+
+El host de confianza puede usar [assess](contract_coverage.py) después de la lectura. Fija el ámbito y el commit completo de antemano. Obtén por un canal independiente los nombres y las huellas SHA-256 en hexadecimal minúsculo de los archivos esperados en ese commit. Usar la lista del propio perfil o del informe ocultaría las omisiones.
+
+```python
+from contract_coverage import Scope, assess
+
+def comprobar(commit, sha_public, sha_other, perfil, preparado, recibo, marcas, pagina):
+    encargo = Scope("test", "org/web", "contracts", "interfaces", "route", commit)
+    return assess(encargo, expected=(("public.json", sha_public), ("other.json", sha_other)),
+                  profile=perfil, prepared=preparado, receipt=recibo, sync=marcas, result=pagina)
+```
+
+Pasa los bytes originales del perfil, el objeto de `prepare` y las respuestas JSON completas en bytes UTF-8 de `POST /v2/batches`, `GET /v2/sync` para ese repositorio, productor y tipo, y `POST /v2/find` con `preparado.query`. Usa respuestas obtenidas por separado con los permisos correspondientes. La concesión de contexto no permite estas operaciones. La función solo compara datos locales y no reintenta. Si falla, prescinde de ella y deja la cobertura pendiente.
+
+- `inventory` compara nombres y huellas sin depender del orden. Devuelve `verified`, `mismatch` o `unverified`. Usa `expected=None` si falta el inventario independiente.
+- `attributed` exige que el recibo y la marca de lectura concuerden con el lote, incluida la generación y la huella. Un reenvío puede recuperar un recibo histórico.
+- `query` compara las operaciones de esa lectura con la página validada. Devuelve `complete`, `truncated`, `mismatch` o `unverified`. Se exige la misma versión de catálogo. `witnesses` cuenta operaciones distintas comprobadas de ese productor.
+
+Usa solo `complete` del resultado para afirmar cobertura del encargo. Con el límite 1 del ejemplo y dos operaciones, puede haber un testigo y quedar la consulta recortada. Con un archivo omitido, puede agotarse la consulta y quedar el inventario incompleto. Cero testigos solo acredita un vacío si `complete` es verdadero.
+
+La comparación presupone artefactos íntegros de confianza. Las respuestas proceden de instantes distintos. El resultado se limita al inventario y corte indicados, sin garantía criptográfica o atómica de vigencia, integración, despliegue, uso o unicidad global. Ejecuta `python3 -B -m unittest -v test_contract_coverage` con el servicio como repositorio hermano.
+
 ### Límites del traductor
 
 - Lee de 1 a 16 archivos regulares declarados, cada uno de hasta 1 MiB, en un solo commit. Rutas relativas literales de hasta 140 caracteres. Perfil de hasta 64 KiB, catálogo de hasta 4 MiB y lote completo de hasta 64 KiB. No fragmentar el lote.
