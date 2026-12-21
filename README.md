@@ -370,6 +370,18 @@ El destino cierra el canal de respuesta antes o después del efecto. En ambos ca
 
 El canal privado de Python une dos procesos de prueba de confianza con datos ficticios. El banco controla los cambios de permiso e integración y cuenta los efectos por separado. Tras revocación, avance o cambio de proceso, la observación anterior queda bloqueada incluso para consultar. El registro desaparece al salir. No hay deduplicación entre procesos, persistencia tras caída ni garantía sobre Git, el servicio o un destino real. Si se pierde el registro, detén la operación y verifica el efecto por otra vía antes de crear otra clave. Retira el ejemplo si admite duplicados, confirma otro encargo o permite consultar sin permiso.
 
+### Conciliar una operación tras reiniciar el destino
+
+Ejecuta `python3 -B -m unittest -v test_contract_restart` con los mismos requisitos. Este [ensayo](test_contract_restart.py) reserva una sola operación en una base SQLite temporal. Cada petición arranca otro proceso. El destino verifica el permiso, el encargo y la integración antes de consultar o actuar. Coteja la huella de la operación completa, incluida la observación original. La revocación persiste y al volver a conceder el permiso cambia la observación.
+
+El efecto simulado consiste en añadir una fila. El destino escribe esa fila y el acuse en la misma transacción que lee el permiso y la reserva. El proceso termina de forma abrupta justo antes o después de confirmar. En ambos casos el cliente obtiene `unknown` y consulta la operación original.
+
+- Si la transacción se revirtió, la reserva sigue `pending` y el contador está a cero. Solo un reintento explícito y autorizado aplica el efecto.
+- Si se confirmó, el acuse y una única fila coincidente acreditan `confirmed`. Reenviar la operación conserva el contador en uno.
+- Si falta la base, se pierde el acuse o los registros discrepan, suspende el reintento y verifica el efecto por otra vía. La recuperación no crea otra base ni otra reserva. Un cambio de identidad, permiso o integración bloquea el uso del resultado.
+
+El banco aporta datos ficticios y una lectura de confianza que permanece fija durante cada petición. Se presupone que el destino conserva la autoridad vigente y que nadie sustituye ni restaura una versión anterior de la base. La huella sirve para comparar identidades. La transacción solo cubre el efecto local y su registro. Quedan fuera Git, el servicio, los permisos externos, los fallos de disco y la entrega a terceros. Retira el ejemplo si admite duplicados o confirma sin pruebas o sin permiso.
+
 ### Límites del traductor
 
 - Lee de 1 a 16 archivos regulares declarados, cada uno de hasta 1 MiB, en un solo commit. Rutas relativas literales de hasta 140 caracteres. Perfil de hasta 64 KiB, catálogo de hasta 4 MiB y lote completo de hasta 64 KiB. No fragmentar el lote.
