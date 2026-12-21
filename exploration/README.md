@@ -124,7 +124,21 @@ La versión de una ficha puede repetirse. Cada `issue` crea una identidad nueva 
 
 La revisión del host empieza en cero y avanza con cada operación de escritura sobre la revisión vigente. Una revisión obsoleta produce `RuntimeError` sin afectar al ganador. Una clave desconocida o una decisión inválida sobre la revisión vigente producen `ValueError`, retiran la autoridad y suspenden la entrega. Para recuperar el acceso, el responsable vuelve a comprobar la decisión, emite una entrada autorizada sobre la revisión actual y la renueva. Se exige una nueva apertura.
 
-La prueba presupone un proceso de confianza. El host garantiza que cada entrada inicial corresponde a una decisión íntegra, mantiene el historial, restringe los escritores y refleja toda retirada a tiempo. Debe usar esta instancia para abrir y confirmar cada entrega, sin vías paralelas con el proveedor de prueba anterior. La identidad solo vale en memoria. Siguen pendientes la autorización real, la entrega entre procesos y el contraste con Soporte. Ante una exposición, detener la entrega, retirar esta vía y avisar al responsable.
+La prueba presupone un proceso de confianza. El host garantiza que cada entrada inicial corresponde a una decisión íntegra, mantiene el historial, restringe los escritores y refleja toda retirada a tiempo. Debe usar esta instancia para abrir y confirmar cada entrega, sin vías paralelas con el proveedor de prueba anterior. La identidad solo vale en memoria. Ante una exposición, detener la entrega, retirar esta vía y avisar al responsable.
+
+### Retirada entre apertura y entrega en dos procesos locales
+
+Ejecuta el [ensayo de relevo](test_handoff.py) desde la raíz.
+
+```sh
+python3 -B -m unittest -v exploration.test_handoff
+```
+
+Un proceso nuevo mantiene `DecisionHost` y calcula el informe con `reopen`. Al llegar a la comprobación final, comunica solo una referencia aleatoria de un uso. La vista, el token y el informe pendiente permanecen en ese proceso. El proceso de prueba dirige el ensayo y examina las respuestas completas del canal. Puede ordenar una retirada y esperar su confirmación antes de pedir la entrega. Así se fija el orden sin depender de pausas temporizadas.
+
+La entrega vigente debe coincidir con el informe de referencia. Si cambia la organización, la audiencia o el propósito, o si se retira la decisión, el receptor obtiene solo `{"estado": "no_disponible"}`. Restaurar los mismos datos antes de entregar tampoco sirve. Si la autoridad termina, el receptor cierra el canal y se abstiene. Al reiniciarla, la referencia anterior falla incluso cuando ya hay otra apertura pendiente con los mismos datos. Para recuperar el informe hay que abrir de nuevo con permiso vigente.
+
+Ambos procesos son de confianza. Solo el ensayo controla las órdenes, incluidas las de renovación, y el canal privado de Python. No se debe aceptar tráfico de terceros ni dar esos controles a Soporte. La prueba cubre la retirada confirmada antes de la comprobación final. Quedan fuera los cambios posteriores, la recuperación de copias ya entregadas, la autenticación, el aislamiento real y la entrega distribuida. Sigue pendiente contrastar el resultado con Soporte. Ante una exposición, suspender la entrega, retirar el ejemplo y avisar al responsable.
 
 ## Añadir una pregunta
 
