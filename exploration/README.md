@@ -38,6 +38,38 @@ python3 -B -m unittest exploration.test_application.Access.test_revoked_complete
 
 La prueba retira acceso a un vaciado situado entre una guía y un fallo. Compara el JSON íntegro con el obtenido al preparar la vista directamente sin la guía sustituida ni el vaciado. Repite con las lecturas invertidas y con un testigo parcial posterior, otro ámbito y otra fuente.
 
+### Comprobar un adaptador de prueba
+
+Antes de incorporar un proveedor, Plataforma puede ejecutar el [banco local](conformance.py) con una fábrica de confianza. Desde la raíz, este ejemplo usa el proveedor sintético. El primer comando comprueba también que el banco rechaza los [dobles defectuosos](test_conformance.py).
+
+```sh
+python3 -B -m unittest -v exploration.test_conformance
+python3 -B - <<'PY'
+from exploration.conformance import verify
+from exploration.synthetic import Synthetic
+
+fallos = verify(Synthetic)
+print(", ".join(fallos) if fallos else "Casos locales superados")
+raise SystemExit(1 if fallos else 0)
+PY
+```
+
+Para probar otra implementación, sustituye la importación y pasa tu fábrica a `verify`. Recibe por posición tres tuplas de `Reading`, `Mandate` y `Grant`, en ese orden. Cada llamada crea una instancia aislada que implementa `Provider`. El banco cambia los permisos y mandatos de esa instancia asignando nuevas tuplas a `grants` y `questions`. Si el adaptador usa otra representación, traduce estas asignaciones en una envoltura de prueba. Tanto `open` como `current` deben consultar el estado actualizado. Estos dos atributos forman parte únicamente del montaje de prueba.
+
+El banco compara la salida completa de `reopen` con la obtenida al entregarle directamente las lecturas y preguntas esperadas. La referencia comparte el motor del informe y prescinde del filtro del adaptador. Se comprueban textos, citas, deducciones, recuentos y orden. Cada código devuelto indica un caso fallido.
+
+| Código | Qué revisar |
+|---|---|
+| `control` | Con autorización completa deben aparecer tres fuentes, una inferencia con tres citas y una pregunta que depende del contrato. |
+| `encargo` | Reutilizar la instancia al cambiar de audiencia, propósito u organización debe respetar los permisos y textos de cada encargo. |
+| `retirada`, `lectura`, `enumeracion` | Al retirar el permiso o denegar uno de sus componentes quedan solo la guía, el editor y los hallazgos independientes. |
+| `lectura_deniega_antes`, `lectura_deniega_despues`, `enumeracion_deniega_antes`, `enumeracion_deniega_despues` | Para el mismo encargo, fuente, ámbito, revisión y corte, la denegación prevalece aunque aparezca antes o después de la concesión. Tanto al iniciar como al actualizar los permisos se mantienen la guía y el editor, sin el contrato ni sus deducciones. |
+| `vaciado`, `vaciado_fallo`, `vaciado_parcial` | Ocultar el vaciado completo y después permitir ver un fallo conserva la retirada. Se comprueban también un testigo parcial posterior, otro ámbito y otra fuente, incluso desde una instancia nueva. |
+| `solo_fallo` | Sin vaciado, un fallo conserva el testigo anterior autorizado con su antigüedad. |
+| `vigencia_permiso`, `vigencia_mandato` | Si se retira un permiso o un mandato justo antes de confirmar la vista, solo se entrega `no_disponible`. La siguiente apertura debe reflejar el cambio. |
+
+Si aparece algún código o se interrumpe la prueba, detén la incorporación del adaptador y repite el banco tras corregirlo. El banco omite mensajes de excepción y contenido del informe. Ejecuta solo código local de confianza, sin registros propios, servicios, credenciales ni datos personales. El banco no aísla el código de la fábrica. Superarlo acredita estos ejemplos observables. Quedan pendientes la seguridad y la concurrencia en el entorno real, la comprobación de los historiales de origen y la validación con Soporte.
+
 ## Añadir una pregunta
 
 El integrador prepara una `Question` con ámbito, clave, pregunta, objetivo, próxima comprobación, responsable posible y enlaces. El `Mandate` autoriza sus textos para un encargo concreto. Si dependen de otras evidencias, hay que declarar **todas** en `requires`. Si falta alguna o ha quedado desactualizada, se omite esa propuesta. Una tupla vacía significa que los textos están autorizados por derecho propio. Siempre se exige al menos un enlace respaldado.
