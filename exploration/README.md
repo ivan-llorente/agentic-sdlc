@@ -78,7 +78,18 @@ Si aparece algún código o se interrumpe la prueba, detén la incorporación de
 python3 -B -m unittest -v exploration.test_snapshot
 ```
 
-El host de confianza fija el historial completo al crear cada instancia. Cada asignación válida a `grants` o `questions` publica una instantánea inmutable y avanza la revisión de acceso de toda la instancia, incluso si la vista visible queda igual. Cada asignación es independiente. El host debe suspender las entregas si necesita cambiar ambas a la vez o si falla una actualización. Para sustituir el historial debe retirar el proveedor anterior y crear otro.
+El host de confianza fija el historial completo al crear cada instancia. Para cambiar el encargo y sus permisos juntos, lee primero la revisión y prepara dos colecciones completas y estables para la misma instancia. Por ejemplo, así se retiran todos los accesos de una vez.
+
+```python
+base = proveedor.revision
+nueva = proveedor.renew(base, questions=(), grants=())
+```
+
+La revisión empieza en cero. Durante la preparación sigue vigente la pareja anterior. Al publicar se comprueba de nuevo la revisión y las dos colecciones cambian juntas. Cada publicación avanza una revisión aunque los valores coincidan. Si la revisión de partida es obsoleta, `renew` lanza `RuntimeError` y conserva el estado más reciente, incluso si el lote obsoleto falló. El host debe volver a cotejar la autoridad y reconstruir el lote antes de reintentar. No basta con copiar el número nuevo.
+
+Si la revisión sigue vigente y falla la lectura o la validación estructural de un lote, `renew` lanza `ValueError`, avanza la revisión y deja el acceso suspendido. Invalida los tokens previos y descarta ambas colecciones. `reopen` devuelve `no_disponible`. Solo una renovación completa válida sobre la revisión actual permite reabrir. Las asignaciones individuales a `grants` o `questions` siguen disponibles en estado activo y cada una publica su propia revisión. Se reservan para cambios independientes del banco. Si una de ellas falla, el host debe detener la entrega.
+
+El host acredita que ambas colecciones corresponden a una misma decisión, controla todos los escritores y responde del significado de los mandatos y de la validez de las referencias. El adaptador comprueba la estructura de las fichas y la versión local. Si el acceso anterior debe cesar antes de preparar el lote, el host debe suspender las entregas desde ese momento. Para sustituir el historial debe retirar el proveedor anterior y crear otro. Las copias existentes son independientes. Ante una exposición, detener la entrega y retirar la vía combinada hasta repetir los controles.
 
 Al abrir, el adaptador registra un token opaco para esa instancia, encargo y revisión. Si el host retira y restaura un permiso o mandato antes de la comprobación, `reopen` devuelve solo `no_disponible`. Hay que volver a abrir. Los controles comprueban también que una denegación prevalece en ambos órdenes y que ocultar un vaciado seguido de fallo no recupera datos retirados.
 

@@ -1,7 +1,9 @@
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 from dataclasses import FrozenInstanceError, replace
 import io
+from threading import Event
 import unittest
 from unittest.mock import ANY
 
@@ -39,6 +41,108 @@ class UpdatesAtDelivery:
 
 
 class Snapshots(unittest.TestCase):
+    def test_interleaved_delivery_sees_whole_pairs_only(self):
+        # Neither the old guide nor the new editor can authorize the other
+        # assignment. Both questions use the same request and both witnesses.
+        host = SnapshotProvider(ROWS, MANDATES, allow(GUIDE))
+        revised = replace(DRAFT, text="¿Qué conserva el editor?")
+        next_questions = (Mandate(SUPPORT, revised),)
+        next_grants = allow(EDITOR)
+        before = reopen(SUPPORT, host)
+        after = reopen(SUPPORT, SnapshotProvider(ROWS, next_questions, next_grants))
+        self.assertEqual(before["preguntas"][0]["pregunta"], DRAFT.text)
+        self.assertEqual(after["preguntas"][0]["pregunta"], revised.text)
+        self.assertNotEqual(before["fuentes"], after["fuentes"])
+        prepared, release = Event(), Event()
+
+        def delayed_grants():
+            prepared.set()
+            if not release.wait(5):
+                raise TimeoutError
+            yield from next_grants
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            writer = pool.submit(host.renew, 0, questions=next_questions, grants=delayed_grants())
+            try:
+                self.assertTrue(prepared.wait(5))
+                self.assertEqual(reopen(SUPPORT, host), before)
+            finally:
+                release.set()
+            self.assertEqual(writer.result(), 1)
+        self.assertEqual(reopen(SUPPORT, host), after)
+
+        def restore(provider):
+            provider.renew(1, questions=MANDATES, grants=allow(GUIDE))
+
+        boundary = UpdatesAtDelivery(host, restore)
+        self.assertEqual(reopen(SUPPORT, boundary), {"estado": "no_disponible"})
+        self.assertTrue(boundary.checked)
+        self.assertEqual(host.revision, 2)
+        self.assertEqual(reopen(SUPPORT, host), before)
+
+    def test_stale_writer_cannot_publish_or_suspend_a_newer_revision(self):
+        for invalid in (False, True):
+            with self.subTest(invalid=invalid):
+                host = SnapshotProvider(ROWS, MANDATES, GRANTS)
+
+                def delayed_grants():
+                    # A second writer commits while the first prepares its batch.
+                    host.renew(0, questions=(), grants=allow(EDITOR))
+                    yield None if invalid else GRANTS[0]
+
+                with self.assertRaisesRegex(RuntimeError, "Stale revision"):
+                    host.renew(0, questions=MANDATES, grants=delayed_grants())
+                winner = host.open(SUPPORT)
+                self.assertEqual((winner.readings, winner.questions), ((EDITOR,), ()))
+                for stale in (0, True, 1.0, ANY):
+                    with self.assertRaisesRegex(RuntimeError, "Stale revision"):
+                        host.renew(stale, questions=MANDATES, grants=GRANTS)
+                self.assertTrue(host.current(SUPPORT, winner.token))
+                self.assertEqual(host.revision, 1)
+                host.questions = MANDATES
+                with self.assertRaises(RuntimeError):
+                    host.renew(1, questions=(), grants=())
+                self.assertEqual(host.revision, 2)
+
+    def test_invalid_batch_suspends_until_complete_versioned_recovery(self):
+        def failed_input():
+            yield GRANTS[0]
+            raise RuntimeError("private diagnostic")
+
+        for questions, grants in (
+            (MANDATES, failed_input()),
+            (MANDATES, GRANTS + (None,)),
+            (MANDATES, (replace(GRANTS[0], read=1),)),
+            (MANDATES, (replace(GRANTS[0], cut=True),)),
+            (MANDATES, (replace(GRANTS[0], request=None),)),
+            ((Mandate(SUPPORT, replace(DRAFT, links=list(DRAFT.links))),), GRANTS),
+            ((Mandate(SUPPORT, replace(DRAFT, requires=(None,))),), GRANTS),
+            ((Mandate(PLATFORM, None),), GRANTS),
+        ):
+            host = SnapshotProvider(ROWS, MANDATES, GRANTS)
+            old = host.open(SUPPORT)
+            with self.assertRaisesRegex(ValueError, "^Invalid access batch$") as caught:
+                host.renew(0, questions=questions, grants=grants)
+            self.assertIsNone(caught.exception.__context__)
+            self.assertFalse(host.current(SUPPORT, old.token))
+            self.assertEqual((host.revision, host.questions, host.grants), (1, (), ()))
+            for operation in (lambda: copy(host), lambda: host.open(SUPPORT),
+                              lambda: setattr(host, "questions", MANDATES),
+                              lambda: setattr(host, "grants", GRANTS),
+                              lambda: host.renew(0, questions=MANDATES, grants=GRANTS)):
+                with self.assertRaises(RuntimeError):
+                    operation()
+                self.assertEqual(reopen(SUPPORT, host), {"estado": "no_disponible"})
+            with self.assertRaises(ValueError):
+                host.renew(1, questions=None, grants=GRANTS)
+            self.assertEqual(reopen(SUPPORT, host), {"estado": "no_disponible"})
+            self.assertEqual(host.renew(2, questions=MANDATES, grants=allow(GUIDE)), 3)
+            self.assertFalse(host.current(SUPPORT, old.token))
+            self.assertEqual(host.open(SUPPORT).readings, (GUIDE,))
+            self.assertEqual(host.open(SUPPORT).questions, (DRAFT,))
+            host.grants = ()
+            self.assertEqual(host.open(SUPPORT).readings, ())
+
     def test_existing_bank_including_reversed_input(self):
         self.assertEqual(verify(SnapshotProvider), ())
         self.assertEqual(verify(lambda rows, questions, grants: SnapshotProvider(

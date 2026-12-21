@@ -25,11 +25,55 @@ def _batch(values, record):
     return batch
 
 
+def _validate_request(request):
+    if type(request) is not Request:
+        raise ValueError("Invalid request")
+    require_text(request.organization, request.audience, request.purpose)
+
+
+def _validate_refs(refs):
+    if type(refs) is not tuple:
+        raise ValueError("Invalid references")
+    for ref in refs:
+        if type(ref) is not Ref:
+            raise ValueError("Invalid reference")
+        require_text(ref.source, ref.scope, ref.revision, ref.key)
+
+
+def _validate_access(questions, grants):
+    # Check the whole wire shape, even records outside the current audience.
+    # Whether a witness supports a conclusion remains a domain decision.
+    for grant in grants:
+        _validate_request(grant.request)
+        require_text(grant.source, grant.scope, grant.revision)
+        if (type(grant.cut) is not int or grant.cut < 0
+                or type(grant.enumerate) is not bool or type(grant.read) is not bool):
+            raise ValueError("Invalid grant")
+    for mandate in questions:
+        _validate_request(mandate.request)
+        q = mandate.question
+        if type(q) is not Question or type(q.links) is not tuple:
+            raise ValueError("Invalid mandate")
+        require_text(q.scope, q.key, q.text, q.goal, q.check, q.owner)
+        _validate_refs(q.requires)
+        for link in q.links:
+            if (type(link) is not Link or type(link.for_goal) is not bool
+                    or (link.outcome is not None and type(link.outcome) is not str)):
+                raise ValueError("Invalid link")
+            require_text(link.stage, link.kind)
+            _validate_refs(link.refs)
+
+
 @dataclass(frozen=True)
 class _Access:
     revision: int
     questions: tuple[Mandate, ...]
     grants: tuple[Grant, ...]
+    suspended: bool = False
+
+    def require_active(self):
+        if self.suspended:
+            raise RuntimeError("Access suspended")
 
     def readable(self, request, history):
         # Denials are sticky within this snapshot for this exact identity.
@@ -73,7 +117,36 @@ class SnapshotProvider:
 
     def __copy__(self):
         with self._lock:
+            self._access.require_active()
             return SnapshotProvider(self._history, self._access.questions, self._access.grants)
+
+    @property
+    def revision(self) -> int:
+        with self._lock:
+            return self._access.revision
+
+    def _check_revision(self, expected):
+        if type(expected) is not int or expected != self._access.revision:
+            raise RuntimeError("Stale revision")
+
+    def renew(self, expected_revision: int, *, questions, grants) -> int:
+        """Publish both sets or suspend access. A stale writer changes nothing."""
+        with self._lock:
+            self._check_revision(expected_revision)
+        # Host iterators can block or fail. Never run them under the lock.
+        revision = expected_revision + 1
+        try:
+            candidate = _Access(revision, _batch(questions, Mandate), _batch(grants, Grant))
+            _validate_access(candidate.questions, candidate.grants)
+        except Exception:
+            candidate = _Access(revision, (), (), suspended=True)
+
+        with self._lock:
+            self._check_revision(expected_revision)
+            self._access = candidate
+        if candidate.suspended:
+            raise ValueError("Invalid access batch")
+        return revision
 
     @property
     def grants(self) -> tuple[Grant, ...]:
@@ -95,25 +168,26 @@ class SnapshotProvider:
 
     def _update(self, **change):
         with self._lock:
+            self._access.require_active()
             self._access = replace(self._access, revision=self._access.revision + 1, **change)
 
     def open(self, request: Request) -> View:
-        if type(request) is not Request:
-            raise ValueError("Invalid request")
-        require_text(request.organization, request.audience, request.purpose)
+        _validate_request(request)
         token = _Ticket()
         with self._lock:
             access = self._access
+            access.require_active()
             self._issued[token] = (request, access.revision)
         questions = tuple(m.question for m in access.questions if m.request == request)
         return View(request, token, access.readable(request, self._history), questions)
 
     def current(self, request: Request, token: object) -> bool:
-        if type(token) is not _Ticket or type(request) is not Request:
+        if type(token) is not _Ticket:
             return False
         try:
-            require_text(request.organization, request.audience, request.purpose)
+            _validate_request(request)
         except ValueError:
             return False
         with self._lock:
-            return self._issued.get(token) == (request, self._access.revision)
+            return (not self._access.suspended
+                    and self._issued.get(token) == (request, self._access.revision))
