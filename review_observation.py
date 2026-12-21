@@ -8,7 +8,7 @@ from time import monotonic_ns
 from uuid import uuid4
 
 from review_attempt_application import run_observed
-from review_tool import bind_review
+from review_tool import bind_restricted_review, bind_review
 
 
 def _new_id() -> str:
@@ -33,7 +33,15 @@ class ObservedReview:
 
 def bind_observed_review(*, observe: Callable[[dict], None], **assignment) -> ObservedReview:
     """Keep the handle and synchronous callback private. Expose only review_commit."""
-    review = bind_review(**assignment)
+    return _observe(bind_review(**assignment), observe)
+
+
+def bind_observed_restricted_review(*, observe: Callable[[dict], None], **assignment) -> ObservedReview:
+    """Observe the restricted operation with the same event contract."""
+    return _observe(bind_restricted_review(**assignment), observe)
+
+
+def _observe(review: Callable[[], dict], observe: Callable[[dict], None]) -> ObservedReview:
     binding_id = _new_id()
     loss = Event()
 

@@ -43,6 +43,11 @@ class State:
     integration: Mark | None
     reading: Reading | None
 
+    def require_current(self, commit: str):
+        if (not self.integration or not self.reading or not self.reading.count
+                or self.integration.source_revision != commit or self.reading.source_revision != commit):
+            raise ValueError("missing or stale inventory")
+
     @property
     def difference(self):
         if self.integration is None or self.reading is None:

@@ -89,14 +89,17 @@ def _observe(result, subject, project, maximum, fields, practices):
     return Observation("resolved", observed, root, item.get("reading"), tuple(evidence))
 
 
-class LocalReader:
-    def __init__(self, config, project):
-        self.project, self.port, self.token = project, config["port"], config["token"]
-        if (config["project"] != project or type(self.port) is not int or not 1 <= self.port <= 65535
-                or not re.fullmatch(r"[a-zA-Z0-9_-]{32,128}", self.token)):
+class _Loopback:
+    routes = ()
+
+    def __init__(self, project, port, token):
+        if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError()
+        self.project, self.port, self.token = project, port, token
 
     def _request(self, path, body=None, snapshot=None):
+        if path.partition("?")[0] not in self.routes:
+            raise PermissionError()
         headers = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"}
         if snapshot is not None:
             headers["X-Context-Snapshot"] = snapshot
@@ -115,6 +118,17 @@ class LocalReader:
             return data
         finally:
             conn.close()
+
+
+class ProjectReader(_Loopback):
+    """The host needs its own credential for catalog and integration checks."""
+    routes = ("catalog", "sync")
+
+    def __init__(self, config, project):
+        if (config["project"] != project
+                or not re.fullmatch(r"[a-zA-Z0-9_-]{32,128}", config["token"])):
+            raise ValueError()
+        super().__init__(project, config["port"], config["token"])
 
     def catalog(self, profile, practices):
         catalog = self._request("catalog")
@@ -146,22 +160,57 @@ class LocalReader:
         return State(None if integration is None else Mark(**integration),
                      None if reading is None else Reading(**reading))
 
+
+def _query(task, profile):
+    subjects = [dict(type=profile.operation.type, values=profile.operation.values(task))]
+    return subjects, json.dumps(dict(subjects=subjects)).encode()
+
+
+def _prepare(reader, body):
+    first = reader._request("context", body)
+    check_result(first, reader.project, {"snapshot"})
+    snapshot = first["snapshot"]
+    if not re.fullmatch(r"[0-9a-f]{64}", snapshot):
+        raise ValueError()
+    return snapshot
+
+
+def _read_context(reader, task, profile, practices):
+    subjects, body = _query(task, profile)
+    snapshot = _prepare(reader, body)
+    data = reader._request("context", body, snapshot)
+    check_result(data, reader.project, {"version", "results", "depth", "snapshot"})
+    packet = {key: data[key] for key in ("version", "results", "depth")}
+    raw = json.dumps([reader.project, subjects, packet], sort_keys=True, ensure_ascii=False, allow_nan=False)
+    if (data["snapshot"] != snapshot or sha256(raw.encode()).hexdigest() != snapshot
+            or not version(data["version"])
+            or type(data["depth"]) is not int or data["depth"] != 1
+            or not isinstance(data["results"], list)):
+        raise ValueError()
+    result, = data["results"]
+    return _observe(result, subjects[0], data["project"], data["version"], profile.operation, practices), snapshot
+
+
+class LocalReader(ProjectReader):
+    routes = ProjectReader.routes + ("context",)
+
     def observe(self, task, profile, practices):
-        subjects = [dict(type=profile.operation.type, values=profile.operation.values(task))]
-        body = json.dumps(dict(subjects=subjects)).encode()
-        first = self._request("context", body)
-        check_result(first, self.project, {"snapshot"})
-        snapshot = first["snapshot"]
-        if not re.fullmatch(r"[0-9a-f]{64}", snapshot):
+        observation, _ = _read_context(self, task, profile, practices)
+        return observation
+
+
+class RestrictedContext(_Loopback):
+    routes = ("context",)
+
+    def __init__(self, project, port, token):
+        if type(token) is not str or not re.fullmatch(r"ctx\.[a-zA-Z0-9_-]{43}", token):
             raise ValueError()
-        data = self._request("context", body, snapshot)
-        check_result(data, self.project, {"version", "results", "depth", "snapshot"})
-        packet = {key: data[key] for key in ("version", "results", "depth")}
-        raw = json.dumps([self.project, subjects, packet], sort_keys=True, ensure_ascii=False, allow_nan=False)
-        if (data["snapshot"] != snapshot or sha256(raw.encode()).hexdigest() != snapshot
-                or not version(data["version"])
-                or type(data["depth"]) is not int or data["depth"] != 1
-                or not isinstance(data["results"], list)):
-            raise ValueError()
-        result, = data["results"]
-        return _observe(result, subjects[0], data["project"], data["version"], profile.operation, practices)
+        super().__init__(project, port, token)
+
+    def read(self, task, profile, practices):
+        return _read_context(self, task, profile, practices)
+
+    def confirm(self, task, profile, snapshot):
+        _, body = _query(task, profile)
+        if _prepare(self, body) != snapshot:
+            raise ValueError("context changed before delivery")

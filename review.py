@@ -174,6 +174,14 @@ def _request(args, raw):
     return Review(scope, practices, args.commit), profile, verified
 
 
+def render_plan(review, plan, verified):
+    result = dict(schema=1, status="planned", commit=review.commit, coverage=COVERAGE,
+                  deployment="unverified", **asdict(review.scope), **asdict(plan))
+    if verified is not None:
+        result.update(schema=2, profile_sha256=verified)
+    return result
+
+
 def run(args, raw):
     try:
         review, profile, verified = _request(args, raw)
@@ -183,11 +191,7 @@ def run(args, raw):
         return {"status": "invalid_input"}
     try:
         plan = prepare(review, Terminal(args.data, profile, raw))
-        result = dict(schema=1, status="planned", commit=review.commit, coverage=COVERAGE,
-                      deployment="unverified", **asdict(review.scope), **asdict(plan))
-        if verified is not None:
-            result.update(schema=2, profile_sha256=verified)
-        return result
+        return render_plan(review, plan, verified)
     except InvalidInput:
         return {"status": "invalid_input"}
     except PermissionError:

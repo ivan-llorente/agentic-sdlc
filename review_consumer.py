@@ -9,7 +9,7 @@ _INVALID = (KeyError, ValueError, TypeError, RecursionError)
 _ERRORS = ("denied", "invalid_input", "profile_mismatch", "unverified")
 
 
-def _assignment(task, profile, project, repository, role, commit, profile_sha256):
+def parse_review(task, profile, project, repository, role, commit, profile_sha256):
     if type(profile) is not bytes or len(profile) > 65536:
         raise ValueError()
     verify_profile(profile, profile_sha256)
@@ -19,7 +19,7 @@ def _assignment(task, profile, project, repository, role, commit, profile_sha256
     selected = policy.select(job, role)
     scope = Scope(project, repository, job.id, job.activity, job.operation.title,
                   policy.operation.type, role, policy.producer)
-    return Review(scope, tuple(Practice(**vars(p)) for p in selected), commit)
+    return job, policy, Review(scope, tuple(Practice(**vars(p)) for p in selected), commit)
 
 
 def _action(item):
@@ -51,7 +51,7 @@ def consume(*, task: bytes, profile: bytes, project: str, repository: str, role:
             profile_sha256: str, stdout: bytes, returncode: int, stderr: bytes) -> dict:
     """Supply the assignment independently. Never forward raw output or replay a prior call."""
     try:
-        review = _assignment(task, profile, project, repository, role, commit, profile_sha256)
+        _, _, review = parse_review(task, profile, project, repository, role, commit, profile_sha256)
     except ProfileMismatch:
         return {"status": "profile_mismatch"}
     except _INVALID:

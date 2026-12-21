@@ -536,6 +536,32 @@ Un rechazo devuelve únicamente el estado. `profile_mismatch` indica discrepanci
 
 La huella identifica el perfil. El filtro puede aceptar una respuesta antigua o fabricada que sea internamente coherente y corresponda al mismo encargo. El ejecutor debe controlar la invocación, garantizar el origen del resultado y volver a consultar el servicio antes de actuar. El agente interpreta el respaldo y propone su propia prueba. La verificación no acredita cumplimiento ni sustituye esa valoración.
 
+### Limitar la lectura a una operación
+
+Para encargar la revisión a Ingeniería sin darle acceso al proyecto entero, usa [`bind_restricted_review`](review_tool.py). Requiere el acceso limitado a una tarea descrito en `agentic-sdlc-brain/CONTRACT.md`. La persona que controla el servicio autoriza el selector exacto y las revisiones de la operación, los vínculos y las decisiones que puede recibir el lector. Revisa antes el contenido completo de cada ficha autorizada, incluidos los textos y las fuentes.
+
+En el host de confianza, toma la [tarea y el perfil de ejemplo](#reanudar-una-tarea-en-otro-cliente). El perfil debe indicar productor y tipo. Para ese ejemplo el selector es `{"type":"route","values":{"repo":"org/web","method":"GET","path":"/drafts"}}`. Obtén la huella y el commit por el canal independiente del encargo. Recibe en memoria la credencial temporal `ctx.` emitida para ese selector.
+
+```python
+from review_tool import bind_restricted_review
+
+review_commit = bind_restricted_review(
+    task=tarea, profile=perfil, profile_path=ruta_perfil, profile_sha256=huella,
+    data=datos, project="test", repository="org/web", role="engineering",
+    commit=commit, context_token=concesion,
+)
+```
+
+Expón al agente únicamente una llamada sin argumentos a `review_commit()` y su resultado verificado. Mantén en el host el objeto Python, las dos credenciales y el directorio privado `datos` con `client.json`. Usa rutas absolutas controladas por el host. La operación se ejecuta en el host sin lanzar subprocesos. El host debe aislar al agente del proceso y los archivos, y comprobar en cada llamada que el encargo sigue autorizado.
+
+1. El host verifica el perfil y usa la credencial del proyecto solo para leer el catálogo y las marcas de integración y lectura. Ambas deben corresponder al commit encargado.
+2. El lector usa únicamente la concesión para preparar y recibir el contexto en dos peticiones a `POST /v2/context`. Comprueba la huella y que la operación pertenece a la lectura acreditada. El plan pasa por el mismo filtro de esquema 2. `request_support` indica que falta respaldo visible para esa comprobación. Puede haber más información fuera del permiso.
+3. Antes de entregar el resultado, el host vuelve a cotejar catálogo, marcas y generaciones. El lector repite la preparación con la concesión para comprobar permiso y huella. El host comprueba de nuevo el perfil y la configuración local. Si falla algún control se devuelve solo el estado. Descarta los resultados previos. La operación nunca amplía el permiso para reintentar.
+
+Estas consultas son independientes. Una retirada o un cambio posterior al último control correspondiente puede coincidir con una entrega en curso. Para desactivar el acceso, retira la operación y revoca la concesión en el servicio. Las copias ya entregadas siguen en manos de sus destinatarios. Reserva `bind_review` para lectores autorizados a consultar todo el proyecto.
+
+Para comprobarlo con datos ficticios y los tres repositorios hermanos, ejecuta `python3 -B -m unittest -v test_restricted_review`. Una nota visible en la lectura ordinaria queda fuera de las respuestas limitadas. El ensayo cubre también una integración que vuelve al mismo commit, la revocación después de leer y la caída del servicio.
+
 ### Observar intentos de revisión en el host
 
 `bind_review` sigue sin emitir eventos. Para distinguir dos llamadas con el mismo plan de un reenvío del mismo evento, el host puede optar por [`bind_observed_review`](review_observation.py). Este ejemplo guarda los eventos en memoria durante una prueba local.
@@ -551,6 +577,8 @@ host = bind_observed_review(
 )
 review_commit = host.review_commit
 ```
+
+Para observar una lectura limitada, usa `bind_observed_restricted_review` del mismo módulo con los argumentos de `bind_restricted_review`, incluida la concesión `context_token`, y añade `observe=eventos.append`. Registra `host.review_commit` como en el ejemplo. La observación conserva el mismo formato y el acceso sigue limitado aunque se retire la concesión.
 
 Registra solo `review_commit()` y conserva los controles de acceso anteriores. Guarda en privado la correspondencia entre `host.binding_id` y el encargo. Cada vinculación genera un identificador nuevo incluso si repites los datos. Mantén el objeto, el observador y los eventos fuera del alcance del agente.
 
