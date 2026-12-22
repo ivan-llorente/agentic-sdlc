@@ -421,6 +421,18 @@ El host de prueba indica dónde abrir la autoridad cuando presupone que sobreviv
 
 Aquí termina el ensayo local. Otra copia expuesta a la misma restauración dejaría la misma duda. Para continuar, exige al integrador una garantía verificable fuera de esa restauración. El destino debe vincular la clave y la operación completa al efecto, conservar su resultado y las revocaciones, comprobar el permiso al consultar y al actuar y evitar duplicados incluso ante intentos simultáneos. Prueba con ese destino una respuesta perdida, una restauración y una revocación. Solo la ausencia explícita y vigente, sin otro intento en curso, permite considerar un reintento protegido con la misma clave.
 
+### Conciliar desde un cliente restaurado
+
+Ejecuta `python3 -B -m unittest -v test_contract_reconcile` con los mismos requisitos. El [ensayo](test_contract_reconcile.py) restaura la bandeja de salida del cliente tras perder la respuesta. En ambos casos la copia dice «sin enviar». El host de confianza aporta por separado el [destino persistente](test_contract_restart.py), el encargo y la evidencia vigente. Cada consulta y cada intento abren un proceso nuevo con su propio canal de respuesta.
+
+El destino coteja la operación completa, incluidos clave, observación, encargo, repositorio, commit y generación. Comprueba el permiso y contrasta la reserva con el efecto sintético en la misma transacción.
+
+- Si el efecto se confirmó antes del corte, la consulta devuelve `confirmed`. Reenviar conserva una sola fila.
+- Si la transacción se revirtió, la reserva vigente sin efecto devuelve `pending`. Solo un reintento explícito vuelve a actuar. Dos reintentos concurrentes producen un único efecto. Retirar el permiso después de consultar impide actuar.
+- Ante `blocked` o `unknown`, conserva la clave y detén la entrega. Una caída, una revisión distinta o un recibo contradictorio nunca acreditan ausencia.
+
+La garantía termina si el destino también retrocede. El ensayo muestra que una copia anterior puede volver a indicar `pending` tras un efecto confirmado. El host debe retirar el acceso a ese destino para la conciliación hasta que el integrador acredite por una vía independiente la vigencia del efecto, del mandato y de la revisión. Sin esa garantía, el resultado queda en `unknown`. La prueba presupone procesos de confianza y copias íntegras. No detecta una restauración silenciosa ni acredita la entrega a un sistema externo.
+
 ### Límites del traductor
 
 - Lee de 1 a 16 archivos regulares declarados, cada uno de hasta 1 MiB, en un solo commit. Rutas relativas literales de hasta 140 caracteres. Perfil de hasta 64 KiB, catálogo de hasta 4 MiB y lote completo de hasta 64 KiB. No fragmentar el lote.
