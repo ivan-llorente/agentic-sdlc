@@ -168,6 +168,18 @@ El catálogo sigue fijo. Cada cambio avanza la revisión de entrega, aunque el c
 
 **Contraste pendiente con Soporte.** Entregar una copia sintética y dejar otra solicitud a la espera. Retirar el permiso, reponer la copia local antigua y reiniciar. Pedir a Soporte que intente continuar y explique qué conserva y a quién acudir. Comprobar que distingue el informe ya recibido de una entrega nueva, que el intento pendiente no revela contenido y que tras la renovación solo funciona una apertura nueva.
 
+### Consultar la vigencia en otro proceso
+
+```sh
+python3 -B -m unittest -v exploration.test_handoff.Recovery exploration.test_handoff.IndependentRecovery
+```
+
+El primer grupo lee ambos archivos directamente. El segundo repite los mismos casos con un tercer proceso que custodia la referencia. El proceso de entrega recibe solo su copia y un canal privado hacia ese proceso. Cada respuesta debe corresponder al identificador de catálogo y a la consulta en curso. El mismo `VerifiedRecord` coteja la revisión al abrir y antes de enviar. Retirar tras el cotejo, cambiar la revisión o detener el proceso de vigencia bloquea la entrega pendiente. La copia ya recibida sigue en manos del destinatario.
+
+Una caída impide consultar la referencia. Por sí sola no revoca una concesión guardada. El ensayo reinicia con el archivo intacto, renueva expresamente y exige otra apertura. Restaurar los dos archivos antiguos aún puede reactivar el acceso. Se presupone un escritor, procesos locales de confianza y cambios en las pausas indicadas. El canal de Python no admite terceros. No hay aislamiento del sistema de archivos ni garantía distribuida entre la última consulta y el envío.
+
+Queda pendiente repetir el contraste con Soporte real. Añadir una interrupción tras el cotejo y comprobar que Soporte conserva la primera copia, se abstiene de interpretar la caída como una retirada confirmada y solicita al titular verificar el permiso antes de volver a abrir.
+
 ## Añadir una pregunta
 
 El integrador prepara una `Question` con ámbito, clave, pregunta, objetivo, próxima comprobación, responsable posible y enlaces. El `Mandate` autoriza sus textos para un encargo concreto. Si dependen de otras evidencias, hay que declarar **todas** en `requires`. Si falta alguna o ha quedado desactualizada, se omite esa propuesta. Una tupla vacía significa que los textos están autorizados por derecho propio. Siempre se exige al menos un enlace respaldado.

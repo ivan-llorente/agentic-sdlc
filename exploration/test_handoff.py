@@ -470,3 +470,128 @@ class Recovery(_DeliveryChecks):
             path.write_bytes(data)
         with _session(self.record) as (channel, _):
             self.check_fresh_delivery(channel)
+
+
+_ENTRY = "exploration/example/7"
+
+
+def _serve_revisions(channel, store, entry):
+    """Only this process receives the authority's file. One trusted writer."""
+    with channel:
+        while True:
+            try:
+                identifier, request, change = channel.recv()
+                try:
+                    current = store.read()
+                    if change is not None:
+                        if identifier != entry or change.number != current.number + 1:
+                            raise OSError("Stale change")
+                        store.replace(change)
+                        current = store.read()
+                except OSError:
+                    current = None
+                channel.send((entry, request, current))
+            except (EOFError, OSError):
+                return
+
+
+class _ProcessStore:
+    """RevisionStore adapter over a private pipe between trusted fixtures."""
+
+    def __init__(self, channel):
+        self.channel = channel
+
+    def _query(self, change):
+        request = token_hex(16)
+        try:
+            self.channel.send((_ENTRY, request, change))
+            if not self.channel.poll(3):
+                raise OSError("Revision timed out")
+            entry, reply, revision = self.channel.recv()
+            if (entry == _ENTRY and reply == request and type(revision) is DeliveryRevision
+                    and (change is None or revision == change)):
+                return revision
+        except (EOFError, OSError, TypeError, ValueError):
+            self.channel.close()
+        raise OSError("Unconfirmed revision")
+
+    def read(self):
+        return self._query(None)
+
+    def replace(self, revision):
+        self._query(revision)
+
+
+@contextmanager
+def _independent(store, entry=_ENTRY):
+    ctx = get_context("spawn")
+    client, server = ctx.Pipe()
+    worker = ctx.Process(target=_serve_revisions, args=(server, store, entry))
+    worker.start()
+    server.close()
+    try:
+        yield _ProcessStore(client), worker
+    finally:
+        client.close()
+        worker.join(timeout=5)
+        if worker.is_alive():
+            worker.kill()
+            worker.join()
+            raise AssertionError("Revision process did not stop")
+
+
+class IndependentRecovery(Recovery):
+    """Repeat the direct-file controls, including rollback, via a third process."""
+
+    def setUp(self):
+        super().setUp()
+        self.remote, self.worker = self.enterContext(_independent(self.authority))
+        self.record = VerifiedRecord(self.local, self.remote)
+
+    def test_confirmed_withdrawal_between_check_and_release(self):
+        with _session(self.record) as (channel, _):
+            old = self.checked_opening(channel)
+            self.assertIsNone(_exchange(channel, "withdraw"))
+            self.assertEqual(self.authority.read(), DeliveryRevision(2, False))
+            self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+            self.assertIsNone(_exchange(channel, "restore"))
+            self.check_fresh_delivery(channel)
+
+    def test_loss_after_check_blocks_delivery_until_recovery(self):
+        with _session(self.record) as (channel, writer):
+            self.assertNotEqual(writer.pid, self.worker.pid)
+            delivered = self.begin(channel)
+            copy = _exchange(channel, "deliver", delivered, SUPPORT)
+            old = self.checked_opening(channel)
+            self.worker.terminate()
+            self.worker.join(timeout=5)
+            self.assertFalse(self.worker.is_alive())
+            self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "restore"), UNAVAILABLE)
+            self.assertFalse(channel.closed)
+        self.assertEqual(copy, reopen(SUPPORT, provider()))
+        with _independent(self.authority) as (remote, _):
+            with _session(VerifiedRecord(self.local, remote)) as (channel, _):
+                self.assertIsNone(_exchange(channel, "restore"))
+                self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
+                self.check_fresh_delivery(channel)
+
+    def test_other_entry_even_at_same_revision_cannot_confirm_access(self):
+        with _independent(self.authority, "exploration/other/7") as (remote, _):
+            with _session(VerifiedRecord(self.local, remote)) as (channel, _):
+                self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+                self.assertEqual(_exchange(channel, "restore"), UNAVAILABLE)
+                self.assertFalse(channel.closed)
+        self.assertEqual(self.authority.read(), DeliveryRevision(1, True))
+
+    def test_different_granted_revision_at_release_denies_and_requires_new_opening(self):
+        with _session(self.record) as (channel, _):
+            old = self.checked_opening(channel)
+            self.authority.replace(DeliveryRevision(2, True))
+            self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+            self.assertIsNone(_exchange(channel, "restore"))
+            self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
+            self.check_fresh_delivery(channel)
