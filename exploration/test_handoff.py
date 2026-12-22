@@ -2,33 +2,62 @@
 from contextlib import contextmanager
 from dataclasses import replace
 from multiprocessing import get_context
+import os
+from pathlib import Path
 from secrets import token_hex
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 import unittest
 
 from exploration.application import reopen
-from exploration.decisions import AccessDecision, DecisionHost
+from exploration.decisions import AccessDecision, RetainedDecision
 from exploration.example import GUIDE_ONLY, PLATFORM, SUPPORT, provider
 
 
 UNAVAILABLE = {"estado": "no_disponible"}
 
 
-def _restore(host):
-    issued = host.issue(host.revision, "example")
-    host.renew(host.revision, issued)
+class _DecisionFile:
+    """One private directory per experiment. The catalog never changes."""
+    GRANT = b"exploration/example/7/granted\n"
+    WITHDRAWAL = b"exploration/example/7/withdrawn\n"
+
+    def __init__(self, path):
+        self.path = path
+
+    def active(self):
+        if self.path.is_symlink() or not self.path.is_file():
+            return False
+        with self.path.open("rb") as stream:
+            return stream.read(len(self.GRANT) + 1) == self.GRANT
+
+    def save(self, active):
+        pending = NamedTemporaryFile(dir=self.path.parent, delete=False)
+        try:
+            with pending:
+                pending.write(self.GRANT if active else self.WITHDRAWAL)
+                pending.flush()
+                os.fsync(pending.fileno())
+            os.replace(pending.name, self.path)
+        except OSError:
+            Path(pending.name).unlink(missing_ok=True)
+            raise
 
 
 def _next_command(channel, host):
     """Serialize access changes with all other commands on this channel."""
     while True:
         command = channel.recv()
-        if command == ("withdraw",):
-            host.withdraw(host.revision)
-        elif command == ("restore",):
-            _restore(host)
+        try:
+            if command == ("withdraw",):
+                host.withdraw()
+            elif command == ("restore",):
+                host.restore()
+            else:
+                return command
+        except OSError:
+            channel.send(UNAVAILABLE)
         else:
-            return command
-        channel.send(None)
+            channel.send(None)
 
 
 class _PausedDelivery:
@@ -74,11 +103,10 @@ class _PausedDelivery:
             self.channel.send(UNAVAILABLE)
 
 
-def _authority(channel):
+def _authority(channel, record):
     example = provider()
     decision = AccessDecision(7, example.questions, example.grants)
-    host = DecisionHost(example.readings, {"example": decision})
-    _restore(host)
+    host = RetainedDecision(example.readings, decision, record)
     with channel:
         try:
             while True:
@@ -106,10 +134,10 @@ def _exchange(channel, *command):
 
 
 @contextmanager
-def _session():
+def _session(record):
     ctx = get_context("spawn")
     receiver, sender = ctx.Pipe()
-    worker = ctx.Process(target=_authority, args=(sender,))
+    worker = ctx.Process(target=_authority, args=(sender, record))
     worker.start()
     sender.close()
     try:
@@ -124,6 +152,12 @@ def _session():
 
 
 class Handoff(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.record = _DecisionFile(Path(directory) / "decision")
+        # Initial authorization belongs to the test owner, never to startup.
+        self.record.save(True)
+
     def begin(self, channel, request=SUPPORT):
         handle = _exchange(channel, "open", request)
         self.assertIs(type(handle), str)
@@ -144,8 +178,69 @@ class Handoff(unittest.TestCase):
         self.assertIsNone(_exchange(channel, "check", handle, SUPPORT))
         return handle
 
+    def test_confirmed_withdrawal_survives_kill_and_restart_until_explicit_renewal(self):
+        with _session(self.record) as (channel, worker):
+            old = self.checked_opening(channel)
+            self.assertIsNone(_exchange(channel, "withdraw"))
+            worker.terminate()
+            worker.join(timeout=5)
+            self.assertFalse(worker.is_alive())
+        self.assertEqual(self.record.path.read_bytes(), self.record.WITHDRAWAL)
+        with _session(self.record) as (channel, _):
+            self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
+            self.assertIsNone(_exchange(channel, "restore"))
+            self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
+            self.check_fresh_delivery(channel)
+        with _session(self.record) as (channel, _):
+            self.check_fresh_delivery(channel)
+
+    def test_missing_or_damaged_record_does_not_grant_on_startup(self):
+        for data in (None, b"", self.record.GRANT[:-1], self.record.GRANT + b"x"):
+            with self.subTest(data=data):
+                if data is None:
+                    self.record.path.unlink()
+                else:
+                    self.record.path.write_bytes(data)
+                with _session(self.record) as (channel, _):
+                    self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+                    if data is None:
+                        self.assertFalse(self.record.path.exists())
+                    else:
+                        self.assertEqual(self.record.path.read_bytes(), data)
+                    self.assertIsNone(_exchange(channel, "restore"))
+                    self.check_fresh_delivery(channel)
+
+    def test_lost_or_damaged_record_after_check_blocks_release(self):
+        with _session(self.record) as (channel, _):
+            for data in (None, b"damaged"):
+                with self.subTest(data=data):
+                    handle = self.checked_opening(channel)
+                    if data is None:
+                        self.record.path.unlink()
+                    else:
+                        self.record.path.write_bytes(data)
+                    self.assertEqual(_exchange(channel, "deliver", handle, SUPPORT), UNAVAILABLE)
+                    self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+                    self.assertIsNone(_exchange(channel, "restore"))
+                    self.assertEqual(_exchange(channel, "deliver", handle, SUPPORT), UNAVAILABLE)
+                    self.check_fresh_delivery(channel)
+
+    def test_failed_write_does_not_confirm_a_change_or_release_a_report(self):
+        with _session(self.record) as (channel, _):
+            handle = self.checked_opening(channel)
+            self.record.path.unlink()
+            self.record.path.mkdir()
+            self.assertEqual(_exchange(channel, "withdraw"), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "restore"), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "deliver", handle, SUPPORT), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+            self.record.path.rmdir()
+            self.assertIsNone(_exchange(channel, "restore"))
+            self.check_fresh_delivery(channel)
+
     def test_checked_report_can_be_released_only_once(self):
-        with _session() as (channel, _):
+        with _session(self.record) as (channel, _):
             handle = self.checked_opening(channel)
             report = _exchange(channel, "deliver", handle, SUPPORT)
             self.assertTrue(report["fuentes"])
@@ -153,7 +248,7 @@ class Handoff(unittest.TestCase):
             self.assertEqual(_exchange(channel, "deliver", handle, SUPPORT), UNAVAILABLE)
 
     def test_withdrawal_after_check_prevents_release(self):
-        with _session() as (channel, _):
+        with _session(self.record) as (channel, _):
             handle = self.checked_opening(channel)
             self.assertIsNone(_exchange(channel, "withdraw"))
             self.assertEqual(_exchange(channel, "deliver", handle, SUPPORT), UNAVAILABLE)
@@ -163,7 +258,7 @@ class Handoff(unittest.TestCase):
             self.check_fresh_delivery(channel)
 
     def test_restoration_after_check_cannot_release_an_old_report(self):
-        with _session() as (channel, _):
+        with _session(self.record) as (channel, _):
             handle = self.checked_opening(channel)
             self.assertIsNone(_exchange(channel, "withdraw"))
             self.assertIsNone(_exchange(channel, "restore"))
@@ -171,7 +266,7 @@ class Handoff(unittest.TestCase):
             self.check_fresh_delivery(channel)
 
     def test_withdrawal_after_release_cannot_recall_the_copy(self):
-        with _session() as (channel, _):
+        with _session(self.record) as (channel, _):
             handle = self.checked_opening(channel)
             delivered = _exchange(channel, "deliver", handle, SUPPORT)
             self.assertIsNone(_exchange(channel, "withdraw"))
@@ -180,7 +275,7 @@ class Handoff(unittest.TestCase):
             self.assertEqual(delivered, reopen(SUPPORT, provider()))
 
     def test_changed_handle_or_assignment_consumes_the_checked_opening(self):
-        with _session() as (channel, _):
+        with _session(self.record) as (channel, _):
             for other in (GUIDE_ONLY, PLATFORM, replace(SUPPORT, organization="Otra"), SUPPORT):
                 with self.subTest(other=other):
                     handle = self.checked_opening(channel)
@@ -190,14 +285,14 @@ class Handoff(unittest.TestCase):
             self.check_fresh_delivery(channel)
 
     def test_authority_loss_after_check_requires_a_new_opening(self):
-        with _session() as (channel, worker):
+        with _session(self.record) as (channel, worker):
             old = self.checked_opening(channel)
             worker.terminate()
             worker.join(timeout=5)
             self.assertFalse(worker.is_alive())
             self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
             self.assertTrue(channel.closed)
-        with _session() as (channel, _):
+        with _session(self.record) as (channel, _):
             new = self.checked_opening(channel)
             self.assertNotEqual(new, old)
             self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
@@ -205,11 +300,11 @@ class Handoff(unittest.TestCase):
             self.check_fresh_delivery(channel)
 
     def test_only_the_current_report_crosses_once(self):
-        with _session() as (channel, _):
+        with _session(self.record) as (channel, _):
             self.check_fresh_delivery(channel)
 
     def test_withdrawal_blocks_delivery_and_opening_until_restored(self):
-        with _session() as (channel, _):
+        with _session(self.record) as (channel, _):
             old = self.begin(channel)
             self.assertIsNone(_exchange(channel, "withdraw"))
             self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
@@ -219,7 +314,7 @@ class Handoff(unittest.TestCase):
             self.check_fresh_delivery(channel)
 
     def test_withdraw_and_restore_identical_data_before_delivery(self):
-        with _session() as (channel, _):
+        with _session(self.record) as (channel, _):
             old = self.begin(channel)
             self.assertIsNone(_exchange(channel, "withdraw"))
             self.assertIsNone(_exchange(channel, "restore"))
@@ -227,7 +322,7 @@ class Handoff(unittest.TestCase):
             self.check_fresh_delivery(channel)
 
     def test_another_authorized_assignment_needs_its_own_opening(self):
-        with _session() as (channel, _):
+        with _session(self.record) as (channel, _):
             for other in (GUIDE_ONLY, PLATFORM):
                 with self.subTest(other=other):
                     old = self.begin(channel)
@@ -236,21 +331,21 @@ class Handoff(unittest.TestCase):
                     self.check_fresh_delivery(channel, other)
 
     def test_changing_only_the_organization_also_discards_the_view(self):
-        with _session() as (channel, _):
+        with _session(self.record) as (channel, _):
             old = self.begin(channel)
             other = replace(SUPPORT, organization="Otra")
             self.assertEqual(_exchange(channel, "deliver", old, other), UNAVAILABLE)
             self.check_fresh_delivery(channel)
 
     def test_authority_loss_and_restart_at_the_same_revision(self):
-        with _session() as (channel, worker):
+        with _session(self.record) as (channel, worker):
             old = self.begin(channel)
             worker.terminate()
             worker.join(timeout=5)
             self.assertFalse(worker.is_alive())
             self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
             self.assertTrue(channel.closed)
-        with _session() as (channel, _):
+        with _session(self.record) as (channel, _):
             self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
             replacement = self.begin(channel)
             self.assertNotEqual(replacement, old)

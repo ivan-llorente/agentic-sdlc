@@ -2,6 +2,7 @@
 from copy import deepcopy
 from dataclasses import dataclass
 from threading import Lock
+from typing import Protocol
 
 from .application import Request, View
 from .domain import Reading, require_text
@@ -106,3 +107,56 @@ class DecisionHost:
     def current(self, request: Request, token: object) -> bool:
         with self._lock:
             return self._active is not None and self._active.current(request, token)
+
+
+class DecisionRecord(Protocol):
+    """Dedicated to one fixed synthetic decision, with one trusted writer."""
+
+    def active(self) -> bool:
+        """Only an intact, explicit grant can return True."""
+        ...
+
+    def save(self, active: bool) -> None:
+        """Replace the record before returning. Raise OSError on failure."""
+        ...
+
+
+class RetainedDecision:
+    """Serialized handoff fixture. Only the decision survives a restart."""
+
+    def __init__(self, readings, decision: AccessDecision, record: DecisionRecord):
+        self._host = DecisionHost(readings, {"example": decision})
+        self._record = record
+        if self._confirmed():
+            self._activate()
+
+    def _activate(self):
+        issued = self._host.issue(self._host.revision, "example")
+        self._host.renew(self._host.revision, issued)
+
+    def _confirmed(self):
+        try:
+            if self._record.active() is True:
+                return True
+        except OSError:
+            pass
+        # A failed check also invalidates all outstanding openings.
+        self._host.withdraw(self._host.revision)
+        return False
+
+    def withdraw(self):
+        self._host.withdraw(self._host.revision)
+        self._record.save(False)
+
+    def restore(self):
+        self._host.withdraw(self._host.revision)
+        self._record.save(True)
+        self._activate()
+
+    def open(self, request: Request) -> View:
+        if not self._confirmed():
+            raise RuntimeError("Access suspended")
+        return self._host.open(request)
+
+    def current(self, request: Request, token: object) -> bool:
+        return self._confirmed() and self._host.current(request, token)

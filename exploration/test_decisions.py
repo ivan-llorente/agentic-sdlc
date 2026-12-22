@@ -2,10 +2,10 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 from dataclasses import replace
 import unittest
-from unittest.mock import ANY
+from unittest.mock import ANY, Mock
 
 from exploration.application import reopen
-from exploration.decisions import AccessDecision, DecisionHost
+from exploration.decisions import AccessDecision, DecisionHost, RetainedDecision
 from exploration.example import DRAFT, EDITOR, GUIDE, PLATFORM, SUPPORT
 from exploration.synthetic import Grant, Mandate, Synthetic
 
@@ -29,6 +29,26 @@ def activate(host, key):
 
 
 class Decisions(unittest.TestCase):
+    def test_record_failure_invalidates_the_issue_even_if_the_grant_reappears(self):
+        record = Mock()
+        record.active.return_value = True
+        host = RetainedDecision(HISTORY, GUIDANCE, record)
+        record.save.assert_not_called()
+        view = host.open(SUPPORT)
+        record.active.side_effect = OSError("unreadable")
+        self.assertFalse(host.current(SUPPORT, view.token))
+        record.active.side_effect = None
+        self.assertFalse(host.current(SUPPORT, view.token))
+        self.assertEqual(reopen(SUPPORT, host), UNAVAILABLE)
+        host.restore()
+        self.assertFalse(host.current(SUPPORT, view.token))
+        fresh = host.open(SUPPORT)
+        record.save.side_effect = OSError("read only")
+        with self.assertRaises(OSError):
+            host.withdraw()
+        self.assertFalse(host.current(SUPPORT, fresh.token))
+        self.assertEqual(reopen(SUPPORT, host), UNAVAILABLE)
+
     def test_only_the_selected_pair_reaches_support(self):
         catalog = CATALOG.copy()
         host = DecisionHost(HISTORY, catalog)

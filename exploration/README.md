@@ -134,13 +134,21 @@ Ejecuta el [ensayo de relevo](test_handoff.py) desde la raíz.
 python3 -B -m unittest -v exploration.test_handoff
 ```
 
-Un proceso nuevo mantiene `DecisionHost` y calcula el informe con `reopen`. Antes del cotejo de acceso comunica solo una referencia aleatoria de un uso. La vista, el token y el informe pendiente permanecen en ese proceso. El otro proceso dirige el ensayo y examina las respuestas completas del canal.
+Un proceso nuevo mantiene `DecisionHost` mediante [RetainedDecision](decisions.py) y calcula el informe con `reopen`. Antes del cotejo de acceso comunica solo una referencia aleatoria de un uso. La vista, el token y el informe pendiente permanecen en ese proceso. El otro proceso dirige el ensayo y examina las respuestas completas del canal.
 
 El ensayo puede pedir la entrega directamente o detenerla tras el cotejo de `reopen` con `check`. En este último caso el proceso de la autoridad responde únicamente con un acuse (`None`). El ensayo puede retirar el permiso y esperar la confirmación antes de solicitar el envío. En ambas vías, la autoridad vuelve a comprobar la referencia, el encargo y el token original al enviar. Un único escritor procesa las órdenes en serie. Desde esa última comprobación hasta el envío al canal no se procesa ninguna otra orden.
 
 * Si la autoridad aplica primero la retirada, aunque haya terminado el cotejo, el receptor obtiene solo `{"estado": "no_disponible"}`. Restaurar los mismos datos antes del envío tampoco habilita el informe pendiente. Cada intento consume la apertura, incluso con una referencia equivocada u otra organización, audiencia o propósito.
 * Si la autoridad envía primero, la copia coincide con el informe de referencia. Una retirada posterior bloquea nuevas aperturas y deja intacta la copia ya entregada. El orden depende de cuándo procesa la autoridad cada orden. Una retirada en cola aún no se ha aplicado.
-* Si la autoridad termina antes del envío, el receptor cierra el canal y se abstiene. Al reiniciarla, la referencia anterior falla incluso cuando ya hay otra apertura pendiente. La autoridad de prueba vuelve a conceder los permisos sintéticos al arrancar. La retirada no persiste. Para recuperar el informe hay que abrir de nuevo con permiso vigente.
+* Si la autoridad termina antes del envío, el receptor cierra el canal y se abstiene. Al reiniciarla, la referencia anterior falla incluso cuando ya hay otra apertura pendiente. Para recuperar el informe hay que abrir de nuevo con permiso vigente.
+
+### Comprobar la retirada después de reiniciar
+
+El responsable del ensayo autoriza una sola decisión de catálogo fijo en un directorio temporal privado antes del primer arranque. Cada proceso lee el mismo archivo. Solo admite el contenido exacto de la concesión y vuelve a comprobarlo al abrir, cotejar y liberar. Si falta, está dañado o falla la lectura, se suspende la entrega y se invalidan las aperturas. El arranque nunca crea ni repara el archivo.
+
+Al recibir `withdraw`, el escritor suspende el acceso, sincroniza el nuevo archivo y sustituye el anterior en el mismo directorio antes de confirmar. La prueba termina el proceso tras el acuse y verifica que la retirada sigue vigente al reiniciar. Solo el responsable puede ordenar `restore` tras comprobar el permiso. Esa renovación expresa exige otra apertura, incluso con los mismos datos. La prueba elimina el directorio al terminar.
+
+Si falla una escritura, la autoridad responde `no_disponible` y mantiene suspendida la entrega en ese proceso. Si falta el acuse, detener el ensayo y comprobar la decisión con el responsable antes de reiniciar. Podría seguir guardada la concesión anterior. Reponer una copia antigua válida también puede reabrir el acceso. El ensayo carece de una referencia independiente para detectar esa restauración. Se presupone un sistema de archivos local de confianza con sustitución atómica, un único escritor y un solo proceso de autoridad vivo. No se cubren cortes de alimentación, cambios externos concurrentes ni sustituciones del catálogo.
 
 Ambos procesos son de confianza. Solo el ensayo controla las órdenes, incluidas las de renovación, y el canal privado de Python. No se debe aceptar tráfico de terceros ni dar esos controles a Soporte. La garantía depende de ese escritor único y termina al enviar. Quedan fuera la autenticación, el aislamiento real, las caídas durante la transmisión y la entrega distribuida. Sigue pendiente contrastar el resultado con Soporte. Ante una exposición, suspender la entrega, retirar el ejemplo y avisar al responsable.
 
