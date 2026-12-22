@@ -382,6 +382,16 @@ El efecto simulado consiste en añadir una fila. El destino escribe esa fila y e
 
 El banco aporta datos ficticios y una lectura de confianza que permanece fija durante cada petición. Se presupone que el destino conserva la autoridad vigente y que nadie sustituye ni restaura una versión anterior de la base. La huella sirve para comparar identidades. La transacción solo cubre el efecto local y su registro. Quedan fuera Git, el servicio, los permisos externos, los fallos de disco y la entrega a terceros. Retira el ejemplo si admite duplicados o confirma sin pruebas o sin permiso.
 
+### Detectar una copia restaurada al recuperar la operación
+
+Ejecuta `python3 -B -m unittest -v test_contract_restore` con los mismos requisitos. El [ensayo](test_contract_restore.py) añade un testigo en otra base SQLite temporal. El destino de confianza prepara ambos archivos para una única operación con una observación nueva. Al restaurar una copia anterior del destino, el testigo conserva el permiso y el estado de esa operación. El banco cuenta los efectos observados en un tercer archivo que la recuperación nunca consulta.
+
+Para actuar se exige la misma reserva `pending` en ambos archivos, permiso vigente y las comprobaciones del ensayo anterior. El destino mantiene el bloqueo de su base y marca el testigo `in_flight` antes de actuar. Vuelve a bloquear y comprobar el testigo, confirma el efecto y el acuse en la base del destino y después marca el testigo `confirmed`. Solo el proceso que hizo la reserva de ejecución puede completar esa secuencia.
+
+Si se pierde la respuesta final, dos confirmaciones coincidentes y la fila del efecto permiten recuperar el resultado bajo el permiso vigente. Una copia anterior puede mostrar cero efectos aunque el banco ya observó uno. Si falta el testigo, hay discrepancias o el proceso cayó con el testigo `in_flight`, suspende la operación y comprueba el resultado por otra vía. Incluso una caída previa al efecto puede exigir esa intervención. Una revocación en el testigo bloquea también la consulta tras restaurar la base del destino.
+
+Las confirmaciones de ambos archivos son independientes. El banco restaura un solo archivo entre peticiones con las bases cerradas. Presupone que el testigo conserva las revocaciones y que una nueva concesión cambia la observación. Dos copias antiguas coherentes pueden ocultar un efecto. Quedan fuera la manipulación de archivos, la pérdida conjunta, los fallos de disco y los efectos externos. Retira el ejemplo si repite la operación o confirma sin pruebas o sin permiso.
+
 ### Límites del traductor
 
 - Lee de 1 a 16 archivos regulares declarados, cada uno de hasta 1 MiB, en un solo commit. Rutas relativas literales de hasta 140 caracteres. Perfil de hasta 64 KiB, catálogo de hasta 4 MiB y lote completo de hasta 64 KiB. No fragmentar el lote.

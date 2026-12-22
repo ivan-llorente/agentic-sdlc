@@ -115,8 +115,10 @@ class Consistency(unittest.TestCase):
             self.assertEqual(reconcile(b"a", receipt, effects), "unknown")
 
 
-class Restart(action.ActionFixture, unittest.TestCase):
+class RestartFixture(action.ActionFixture):
     original = object()
+    worker = staticmethod(attempt)
+    exit_codes = {None: 0, "before": 71, "after": 72}
 
     def setUp(self):
         super().setUp()
@@ -133,7 +135,7 @@ class Restart(action.ActionFixture, unittest.TestCase):
         context = multiprocessing.get_context("spawn")
         incoming, outgoing = context.Pipe(duplex=False)
         with incoming, outgoing:
-            worker = context.Process(target=attempt, args=(
+            worker = context.Process(target=self.worker, args=(
                 self.path, operation, state, execute, crash, outgoing))
             worker.start()
             outgoing.close()
@@ -142,7 +144,7 @@ class Restart(action.ActionFixture, unittest.TestCase):
                 worker.kill()
                 worker.join()
                 self.fail("test destination timed out")
-            self.assertEqual(worker.exitcode, {None: 0, "before": 71, "after": 72}[crash])
+            self.assertEqual(worker.exitcode, self.exit_codes[crash])
             try:
                 return incoming.recv()
             except EOFError:
@@ -152,6 +154,8 @@ class Restart(action.ActionFixture, unittest.TestCase):
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)) as db:
             return len(LocalTransaction(db).effects())
 
+
+class Restart(RestartFixture, unittest.TestCase):
     def test_crash_before_commit_rolls_back_both_writes(self):
         self.assertEqual(self.call(execute=True, crash="before"), "unknown")
         self.assertEqual(self.call(), "pending")
