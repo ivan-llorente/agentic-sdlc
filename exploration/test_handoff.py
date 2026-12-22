@@ -4,12 +4,14 @@ from dataclasses import replace
 from multiprocessing import get_context
 import os
 from pathlib import Path
+import re
 from secrets import token_hex
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 import unittest
 
 from exploration.application import reopen
-from exploration.decisions import AccessDecision, RetainedDecision
+from exploration.decisions import AccessDecision, RetainedDecision, VerifiedRecord
+from exploration.domain import DeliveryRevision
 from exploration.example import GUIDE_ONLY, PLATFORM, SUPPORT, provider
 
 
@@ -31,16 +33,44 @@ class _DecisionFile:
             return stream.read(len(self.GRANT) + 1) == self.GRANT
 
     def save(self, active):
-        pending = NamedTemporaryFile(dir=self.path.parent, delete=False)
-        try:
-            with pending:
-                pending.write(self.GRANT if active else self.WITHDRAWAL)
-                pending.flush()
-                os.fsync(pending.fileno())
-            os.replace(pending.name, self.path)
-        except OSError:
-            Path(pending.name).unlink(missing_ok=True)
-            raise
+        _replace(self.path, self.GRANT if active else self.WITHDRAWAL)
+
+
+def _replace(path, content):
+    pending = NamedTemporaryFile(dir=path.parent, delete=False)
+    try:
+        with pending:
+            pending.write(content)
+            pending.flush()
+            os.fsync(pending.fileno())
+        os.replace(pending.name, path)
+    except OSError:
+        Path(pending.name).unlink(missing_ok=True)
+        raise
+
+
+class _RevisionFile:
+    """Two private directories, each with a distinct record format."""
+
+    def __init__(self, path, role):
+        self.path = path
+        self.prefix = b"exploration/example/7/" + role + b"/"
+
+    def read(self):
+        if self.path.is_symlink() or not self.path.is_file():
+            raise OSError("Missing revision")
+        with self.path.open("rb") as stream:
+            data = stream.read(96)
+        match = re.fullmatch(self.prefix + rb"([1-9][0-9]{0,17})/(granted|withdrawn)\n", data)
+        if not match:
+            raise OSError("Invalid revision")
+        return DeliveryRevision(int(match[1]), match[2] == b"granted")
+
+    def replace(self, revision):
+        if revision.number >= 10**18:
+            raise OSError("Revision limit")
+        state = b"granted" if revision.granted else b"withdrawn"
+        _replace(self.path, self.prefix + str(revision.number).encode() + b"/" + state + b"\n")
 
 
 def _next_command(channel, host):
@@ -151,13 +181,7 @@ def _session(record):
             raise AssertionError("Authority did not stop")
 
 
-class Handoff(unittest.TestCase):
-    def setUp(self):
-        directory = self.enterContext(TemporaryDirectory())
-        self.record = _DecisionFile(Path(directory) / "decision")
-        # Initial authorization belongs to the test owner, never to startup.
-        self.record.save(True)
-
+class _DeliveryChecks(unittest.TestCase):
     def begin(self, channel, request=SUPPORT):
         handle = _exchange(channel, "open", request)
         self.assertIs(type(handle), str)
@@ -177,6 +201,22 @@ class Handoff(unittest.TestCase):
         handle = self.begin(channel)
         self.assertIsNone(_exchange(channel, "check", handle, SUPPORT))
         return handle
+
+
+class Handoff(_DeliveryChecks):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.record = _DecisionFile(Path(directory) / "decision")
+        # Initial authorization belongs to the test owner, never to startup.
+        self.record.save(True)
+
+    def test_control_old_single_file_reactivates_delivery(self):
+        backup = self.record.path.read_bytes()
+        with _session(self.record) as (channel, _):
+            self.assertIsNone(_exchange(channel, "withdraw"))
+        self.record.path.write_bytes(backup)
+        with _session(self.record) as (channel, _):
+            self.check_fresh_delivery(channel)
 
     def test_confirmed_withdrawal_survives_kill_and_restart_until_explicit_renewal(self):
         with _session(self.record) as (channel, worker):
@@ -351,4 +391,82 @@ class Handoff(unittest.TestCase):
             self.assertNotEqual(replacement, old)
             self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
             self.assertEqual(_exchange(channel, "deliver", replacement, SUPPORT), UNAVAILABLE)
+            self.check_fresh_delivery(channel)
+
+
+class Recovery(_DeliveryChecks):
+    def setUp(self):
+        local = Path(self.enterContext(TemporaryDirectory()))
+        outside = Path(self.enterContext(TemporaryDirectory()))
+        self.local = _RevisionFile(local / "decision", b"copy")
+        self.authority = _RevisionFile(outside / "decision", b"authority")
+        self.record = VerifiedRecord(self.local, self.authority)
+        for store in (self.local, self.authority):
+            store.replace(DeliveryRevision(1, True))
+
+    def test_local_rollback_after_confirmed_withdrawal_and_after_renewal(self):
+        backup = self.local.path.read_bytes()
+        with _session(self.record) as (channel, worker):
+            self.check_fresh_delivery(channel)
+            old = self.checked_opening(channel)
+            self.assertIsNone(_exchange(channel, "withdraw"))
+            worker.terminate()
+            worker.join(timeout=5)
+            self.assertFalse(worker.is_alive())
+        self.assertEqual(self.authority.read(), DeliveryRevision(2, False))
+        self.local.path.write_bytes(backup)
+        with _session(self.record) as (channel, _):
+            self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+            self.assertEqual(self.local.path.read_bytes(), backup)
+            self.assertIsNone(_exchange(channel, "restore"))
+            self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
+            self.check_fresh_delivery(channel)
+        self.assertEqual(self.authority.read(), DeliveryRevision(3, True))
+        with _session(self.record) as (channel, _):
+            self.check_fresh_delivery(channel)
+            pending = self.checked_opening(channel)
+            self.local.path.write_bytes(backup)
+            self.assertEqual(_exchange(channel, "deliver", pending, SUPPORT), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+            self.assertFalse(channel.closed)
+
+    def test_unavailable_authority_cannot_be_rebuilt_from_copy(self):
+        for invalid in (None, b"", self.local.path.read_bytes(), self.authority.path.read_bytes() + b"x"):
+            with self.subTest(invalid=invalid):
+                if invalid is None:
+                    self.authority.path.unlink()
+                else:
+                    self.authority.path.write_bytes(invalid)
+                with _session(self.record) as (channel, _):
+                    self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+                    self.assertEqual(_exchange(channel, "withdraw"), UNAVAILABLE)
+                    self.assertEqual(_exchange(channel, "restore"), UNAVAILABLE)
+                    self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+                    self.assertFalse(channel.closed)
+                self.assertEqual(self.local.read(), DeliveryRevision(1, True))
+                if invalid is None:
+                    self.assertFalse(self.authority.path.exists())
+                else:
+                    self.assertEqual(self.authority.path.read_bytes(), invalid)
+
+    def test_authority_alone_changes_after_check(self):
+        with _session(self.record) as (channel, _):
+            old = self.checked_opening(channel)
+            self.authority.replace(DeliveryRevision(2, False))
+            self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+            self.assertIsNone(_exchange(channel, "restore"))
+            pending = self.checked_opening(channel)
+            self.authority.path.unlink()
+            self.assertEqual(_exchange(channel, "deliver", pending, SUPPORT), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+            self.assertFalse(channel.closed)
+
+    def test_control_joint_rollback_is_undetectable_at_restart(self):
+        backups = [(store.path, store.path.read_bytes()) for store in (self.local, self.authority)]
+        with _session(self.record) as (channel, _):
+            self.assertIsNone(_exchange(channel, "withdraw"))
+        for path, data in backups:
+            path.write_bytes(data)
+        with _session(self.record) as (channel, _):
             self.check_fresh_delivery(channel)

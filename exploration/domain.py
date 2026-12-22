@@ -12,6 +12,21 @@ def require_text(*values):
         raise ValueError("Missing identity or content")
 
 
+@dataclass(frozen=True, slots=True)
+class DeliveryRevision:
+    """Successive decisions for a single fixed catalog entry."""
+    number: int
+    granted: bool
+
+    def __post_init__(self):
+        if type(self.number) is not int or self.number < 1 or type(self.granted) is not bool:
+            raise ValueError("Invalid delivery revision")
+
+    def confirms(self, copy, opening):
+        return (self.granted and type(copy) is DeliveryRevision and self == copy
+                and (opening is None or self == opening))
+
+
 @dataclass(frozen=True, order=True)
 class Item:
     key: str

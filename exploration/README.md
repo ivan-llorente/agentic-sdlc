@@ -152,6 +152,22 @@ Si falla una escritura, la autoridad responde `no_disponible` y mantiene suspend
 
 Ambos procesos son de confianza. Solo el ensayo controla las órdenes, incluidas las de renovación, y el canal privado de Python. No se debe aceptar tráfico de terceros ni dar esos controles a Soporte. La garantía depende de ese escritor único y termina al enviar. Quedan fuera la autenticación, el aislamiento real, las caídas durante la transmisión y la entrega distribuida. Sigue pendiente contrastar el resultado con Soporte. Ante una exposición, suspender la entrega, retirar el ejemplo y avisar al responsable.
 
+### Restaurar una copia anterior a la retirada
+
+Desde la raíz, compara el control de un solo archivo con el ensayo de dos registros.
+
+```sh
+python3 -B -m unittest -v exploration.test_handoff.Handoff.test_control_old_single_file_reactivates_delivery exploration.test_handoff.Recovery exploration.test_decisions.RecoveryRules
+```
+
+En el control, reponer la concesión antigua después del acuse de retirada permite recibir de nuevo el informe completo. En el segundo ensayo, el responsable guarda la revisión vigente fuera del directorio que se restaura. [VerifiedRecord](decisions.py) exige que la copia local y esa referencia independiente acrediten la misma concesión. También comprueba que siga siendo la revisión de la apertura al cotejar y justo antes de liberar. Una retirada, una discrepancia o una lectura fallida suspende la entrega. El receptor obtiene solo `{"estado": "no_disponible"}`.
+
+El catálogo sigue fijo. Cada cambio avanza la revisión de entrega, aunque el contenido sea idéntico. Al retirar se actualiza primero la autoridad. Al renovar se prepara primero la copia local. El escritor relee ambos registros antes del acuse. Una escritura parcial exige conciliar con el titular antes de continuar. Nunca se reconstruye la autoridad a partir de la copia. Con una referencia vigente y tras verificar el permiso, el titular puede ordenar `restore` y Soporte debe abrir de nuevo.
+
+**Límite comprobado.** Al restaurar juntos ambos archivos antiguos y reiniciar, vuelven a coincidir y se entrega el informe. Los dos directorios temporales simulan recuperaciones separadas en una misma máquina. Solo se cubre la reposición de la copia local con autoridad intacta, un escritor y las pausas controladas del ensayo. La prueba no acredita protección ante manipulación, restauración conjunta ni acceso a un servicio real.
+
+**Contraste pendiente con Soporte.** Entregar una copia sintética y dejar otra solicitud a la espera. Retirar el permiso, reponer la copia local antigua y reiniciar. Pedir a Soporte que intente continuar y explique qué conserva y a quién acudir. Comprobar que distingue el informe ya recibido de una entrega nueva, que el intento pendiente no revela contenido y que tras la renovación solo funciona una apertura nueva.
+
 ## Añadir una pregunta
 
 El integrador prepara una `Question` con ámbito, clave, pregunta, objetivo, próxima comprobación, responsable posible y enlaces. El `Mandate` autoriza sus textos para un encargo concreto. Si dependen de otras evidencias, hay que declarar **todas** en `requires`. Si falta alguna o ha quedado desactualizada, se omite esa propuesta. Una tupla vacía significa que los textos están autorizados por derecho propio. Siempre se exige al menos un enlace respaldado.

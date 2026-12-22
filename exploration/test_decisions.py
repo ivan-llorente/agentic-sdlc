@@ -5,7 +5,8 @@ import unittest
 from unittest.mock import ANY, Mock
 
 from exploration.application import reopen
-from exploration.decisions import AccessDecision, DecisionHost, RetainedDecision
+from exploration.decisions import AccessDecision, DecisionHost, RetainedDecision, VerifiedRecord
+from exploration.domain import DeliveryRevision
 from exploration.example import DRAFT, EDITOR, GUIDE, PLATFORM, SUPPORT
 from exploration.synthetic import Grant, Mandate, Synthetic
 
@@ -26,6 +27,50 @@ def activate(host, key):
     issued = host.issue(host.revision, key)
     host.renew(host.revision, issued)
     return issued
+
+
+class RecoveryRules(unittest.TestCase):
+    def test_only_the_same_granted_revision_confirms_delivery(self):
+        granted = DeliveryRevision(1, True)
+        withdrawn = DeliveryRevision(2, False)
+        renewed = DeliveryRevision(3, True)
+        self.assertTrue(granted.confirms(DeliveryRevision(1, True), None))
+        self.assertFalse(withdrawn.confirms(withdrawn, None))
+        self.assertFalse(renewed.confirms(granted, None))
+        self.assertFalse(renewed.confirms(renewed, granted))
+        self.assertFalse(granted.confirms(None, granted))
+        for invalid in ((True, True), (0, True), (1, 1)):
+            with self.assertRaises(ValueError):
+                DeliveryRevision(*invalid)
+
+    def test_replacing_both_grants_does_not_transfer_an_opening(self):
+        local, authority = Mock(), Mock()
+        local.read.return_value = authority.read.return_value = DeliveryRevision(1, True)
+        host = RetainedDecision(HISTORY, GUIDANCE, VerifiedRecord(local, authority))
+        view = host.open(SUPPORT)
+        local.read.return_value = authority.read.return_value = DeliveryRevision(3, True)
+        self.assertFalse(host.current(SUPPORT, view.token))
+        self.assertEqual(reopen(SUPPORT, host), UNAVAILABLE)
+
+    def test_partial_writes_never_confirm_or_reactivate_access(self):
+        local, authority = Mock(), Mock()
+        local.read.return_value = authority.read.return_value = DeliveryRevision(1, True)
+        host = RetainedDecision(HISTORY, GUIDANCE, VerifiedRecord(local, authority))
+        opened = host.open(SUPPORT)
+        authority.replace.side_effect = lambda value: setattr(authority.read, "return_value", value)
+        local.replace.side_effect = OSError("copy offline")
+        with self.assertRaises(OSError):
+            host.withdraw()
+        self.assertEqual(authority.read(), DeliveryRevision(2, False))
+        self.assertFalse(host.current(SUPPORT, opened.token))
+        local.replace.side_effect = lambda value: setattr(local.read, "return_value", value)
+        authority.replace.side_effect = OSError("authority offline")
+        with self.assertRaises(OSError):
+            host.restore()
+        self.assertEqual(local.read(), DeliveryRevision(3, True))
+        self.assertEqual(authority.read(), DeliveryRevision(2, False))
+        restarted = RetainedDecision(HISTORY, GUIDANCE, VerifiedRecord(local, authority))
+        self.assertEqual(reopen(SUPPORT, restarted), UNAVAILABLE)
 
 
 class Decisions(unittest.TestCase):

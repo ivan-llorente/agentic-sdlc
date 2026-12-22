@@ -5,7 +5,7 @@ from threading import Lock
 from typing import Protocol
 
 from .application import Request, View
-from .domain import Reading, require_text
+from .domain import DeliveryRevision, Reading, require_text
 from .snapshot import SnapshotProvider, _batch, _validate_access
 from .synthetic import Grant, Mandate
 
@@ -119,6 +119,45 @@ class DecisionRecord(Protocol):
     def save(self, active: bool) -> None:
         """Replace the record before returning. Raise OSError on failure."""
         ...
+
+
+class RevisionStore(Protocol):
+    """One trusted writer. Missing or invalid evidence raises OSError."""
+
+    def read(self) -> DeliveryRevision: ...
+
+    def replace(self, revision: DeliveryRevision) -> None: ...
+
+
+class VerifiedRecord:
+    """DecisionRecord for one host. The authority is outside local recovery."""
+
+    def __init__(self, local: RevisionStore, authority: RevisionStore):
+        self._local = local
+        self._authority = authority
+        self._bound = None
+
+    def active(self) -> bool:
+        current = self._authority.read()
+        if type(current) is not DeliveryRevision or not current.confirms(self._local.read(), self._bound):
+            return False
+        # A newer matching pair still requires a new opening.
+        self._bound = current
+        return True
+
+    def save(self, active: bool) -> None:
+        previous = self._authority.read()
+        if type(previous) is not DeliveryRevision:
+            raise OSError("Missing authority")
+        revision = DeliveryRevision(previous.number + 1, active)
+        # Revoke at the authority first. Publish a grant there only after
+        # its local copy is ready. A split pair cannot authorize delivery.
+        stores = (self._local, self._authority) if active else (self._authority, self._local)
+        for store in stores:
+            store.replace(revision)
+        if self._authority.read() != revision or self._local.read() != revision:
+            raise OSError("Unconfirmed decision")
+        self._bound = revision
 
 
 class RetainedDecision:
