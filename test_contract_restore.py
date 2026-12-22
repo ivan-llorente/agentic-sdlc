@@ -31,7 +31,10 @@ def recover(operation, state, destination, witness, *, execute):
     status = corroborate(local, identity, witness.lock_and_read())
     if status != "pending" or execute is not True:
         return status
+    return execute_pending(identity, destination, witness)
 
+
+def execute_pending(identity, destination, witness):
     # Only this invocation can proceed past a durable claim. A restart cannot resume it.
     witness.claim()
     if witness.lock_and_read() != (identity, True, "in_flight"):
@@ -111,7 +114,7 @@ class Agreement(unittest.TestCase):
         self.assertEqual(corroborate("confirmed", b"a", (b"a", True, "pending")), "unknown")
 
 
-class Restore(restart.RestartFixture, unittest.TestCase):
+class RestoreFixture(restart.RestartFixture):
     worker = staticmethod(attempt)
     exit_codes = {None: 0, "claimed": 73, "applied": 74, "confirmed": 75}
 
@@ -134,6 +137,8 @@ class Restore(restart.RestartFixture, unittest.TestCase):
         self.assertEqual(self.call(execute=True), expected)
         self.assertEqual(self.observer.read_bytes(), self.identity * effects)
 
+
+class Restore(RestoreFixture, unittest.TestCase):
     def test_consistent_restart_and_lost_final_ack(self):
         self.assertEqual(self.call(), "pending")
         self.assertEqual(self.call(execute=True, crash="confirmed"), "unknown")

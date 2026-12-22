@@ -392,6 +392,18 @@ Si se pierde la respuesta final, dos confirmaciones coincidentes y la fila del e
 
 Las confirmaciones de ambos archivos son independientes. El banco restaura un solo archivo entre peticiones con las bases cerradas. Presupone que el testigo conserva las revocaciones y que una nueva concesión cambia la observación. Dos copias antiguas coherentes pueden ocultar un efecto. Quedan fuera la manipulación de archivos, la pérdida conjunta, los fallos de disco y los efectos externos. Retira el ejemplo si repite la operación o confirma sin pruebas o sin permiso.
 
+### Recuperar la operación tras restaurar el destino y el testigo
+
+Ejecuta `python3 -B -m unittest -v test_contract_joint_restore` con los mismos requisitos. El [ensayo](test_contract_joint_restore.py) pierde la respuesta después de aplicar el efecto y restaura los dos archivos. Consultados juntos vuelven a indicar `pending`. El contador independiente conserva un efecto. Repetir la operación solo con esas dos copias sería inseguro.
+
+El ensayo mantiene una autoridad local fuera de la restauración, en otra base SQLite. Exige permiso vigente y un informe único con la identidad completa de la operación y la revisión actual de la autoridad. El contador queda aparte y solo lo leen las pruebas.
+
+- Dos reservas pendientes y un informe explícito de ausencia (`absent`) permiten un reintento solicitado. Antes de actuar, el proceso registra `in_flight` en la autoridad, vuelve a comprobar su permiso y su reserva y mantiene el bloqueo de la autoridad hasta completar los registros locales.
+- Dos confirmaciones locales, una fila de efecto y un informe vigente de aplicación (`applied`) permiten recuperar el acuse perdido sin repetir la operación.
+- Si el informe falta, está desfasado, sigue en curso o contradice las copias, el resultado es `unknown`. Un permiso retirado o una identidad distinta bloquean también la consulta. En ambos casos detén la ejecución y verifica el efecto por otra vía.
+
+Se presupone que todas las ejecuciones pasan por esta autoridad desde la reserva inicial y que conserva sus revisiones y revocaciones. Restaurar también la autoridad puede ocultar el efecto. El ensayo cubre caídas de procesos en puntos concretos y restauraciones entre peticiones con los archivos cerrados. No cubre fallos de disco, manipulación de datos, servicios externos ni garantías distribuidas.
+
 ### Límites del traductor
 
 - Lee de 1 a 16 archivos regulares declarados, cada uno de hasta 1 MiB, en un solo commit. Rutas relativas literales de hasta 140 caracteres. Perfil de hasta 64 KiB, catálogo de hasta 4 MiB y lote completo de hasta 64 KiB. No fragmentar el lote.
