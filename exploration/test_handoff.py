@@ -18,34 +18,60 @@ def _restore(host):
     host.renew(host.revision, issued)
 
 
+def _next_command(channel, host):
+    """Serialize access changes with all other commands on this channel."""
+    while True:
+        command = channel.recv()
+        if command == ("withdraw",):
+            host.withdraw(host.revision)
+        elif command == ("restore",):
+            _restore(host)
+        else:
+            return command
+        channel.send(None)
+
+
 class _PausedDelivery:
-    """Let the test host interleave changes at reopen's final access check."""
+    """One opening. The authority's only writer also owns the sending end."""
 
     def __init__(self, host, channel):
         self.host = host
         self.channel = channel
+        self.pending = token_hex(16)
+        self.checked = None
 
     def open(self, request):
         return self.host.open(request)
 
+    def _authorized(self, command, request, token):
+        return (len(command) == 3 and type(command[1]) is str and command[1] == self.pending
+                and self.host.current(command[2], token) is True and command[2] == request)
+
     def current(self, request, token):
-        # The report, view and actual token all stay with the authority.
-        # A fresh correlation value prevents replay even after process restart.
-        pending = token_hex(16)
-        self.channel.send(pending)
-        while True:
-            command = self.channel.recv()
-            if command == ("withdraw",):
-                self.host.withdraw(self.host.revision)
-            elif command == ("restore",):
-                _restore(self.host)
-            else:
-                # Any delivery attempt ends this opening, including a mismatch.
-                return (len(command) == 3 and command[0] == "deliver"
-                        and type(command[1]) is str and command[1] == pending
-                        and self.host.current(command[2], token)
-                        and command[2] == request)
+        # Neither the token nor the report leaves the authority at this point.
+        self.channel.send(self.pending)
+        command = _next_command(self.channel, self.host)
+        if not self._authorized(command, request, token) or command[0] not in ("check", "deliver"):
+            return False
+        self.checked = command, token
+        return True
+
+    def send(self, request):
+        report = reopen(request, self)
+        if self.checked is None:
+            self.channel.send(UNAVAILABLE)
+            return
+        command, token = self.checked
+        self.checked = None
+        if command[0] == "check":
+            # Only acknowledge the completed check. The report stays local.
             self.channel.send(None)
+            command = _next_command(self.channel, self.host)
+        # No other writer or command dispatch between validation and send.
+        if self._authorized(command, request, token) and command[0] == "deliver":
+            self.channel.send(report)
+        else:
+            self.channel.send(UNAVAILABLE)
 
 
 def _authority(channel):
@@ -53,20 +79,15 @@ def _authority(channel):
     decision = AccessDecision(7, example.questions, example.grants)
     host = DecisionHost(example.readings, {"example": decision})
     _restore(host)
-    boundary = _PausedDelivery(host, channel)
     with channel:
         try:
             while True:
-                command = channel.recv()
+                command = _next_command(channel, host)
                 if command[0] == "open":
-                    result = reopen(command[1], boundary)
-                elif command == ("restore",):
-                    _restore(host)
-                    result = None
+                    _PausedDelivery(host, channel).send(command[1])
                 else:
                     # No delivery without an outstanding opening.
-                    result = UNAVAILABLE
-                channel.send(result)
+                    channel.send(UNAVAILABLE)
         except (EOFError, OSError):
             return
 
@@ -117,6 +138,71 @@ class Handoff(unittest.TestCase):
         self.assertTrue(report["preguntas"])
         self.assertEqual(report, reopen(request, provider()))
         self.assertEqual(_exchange(channel, "deliver", handle, request), UNAVAILABLE)
+
+    def checked_opening(self, channel):
+        handle = self.begin(channel)
+        self.assertIsNone(_exchange(channel, "check", handle, SUPPORT))
+        return handle
+
+    def test_checked_report_can_be_released_only_once(self):
+        with _session() as (channel, _):
+            handle = self.checked_opening(channel)
+            report = _exchange(channel, "deliver", handle, SUPPORT)
+            self.assertTrue(report["fuentes"])
+            self.assertEqual(report, reopen(SUPPORT, provider()))
+            self.assertEqual(_exchange(channel, "deliver", handle, SUPPORT), UNAVAILABLE)
+
+    def test_withdrawal_after_check_prevents_release(self):
+        with _session() as (channel, _):
+            handle = self.checked_opening(channel)
+            self.assertIsNone(_exchange(channel, "withdraw"))
+            self.assertEqual(_exchange(channel, "deliver", handle, SUPPORT), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+            self.assertIsNone(_exchange(channel, "restore"))
+            self.assertEqual(_exchange(channel, "deliver", handle, SUPPORT), UNAVAILABLE)
+            self.check_fresh_delivery(channel)
+
+    def test_restoration_after_check_cannot_release_an_old_report(self):
+        with _session() as (channel, _):
+            handle = self.checked_opening(channel)
+            self.assertIsNone(_exchange(channel, "withdraw"))
+            self.assertIsNone(_exchange(channel, "restore"))
+            self.assertEqual(_exchange(channel, "deliver", handle, SUPPORT), UNAVAILABLE)
+            self.check_fresh_delivery(channel)
+
+    def test_withdrawal_after_release_cannot_recall_the_copy(self):
+        with _session() as (channel, _):
+            handle = self.checked_opening(channel)
+            delivered = _exchange(channel, "deliver", handle, SUPPORT)
+            self.assertIsNone(_exchange(channel, "withdraw"))
+            self.assertEqual(_exchange(channel, "open", SUPPORT), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "deliver", handle, SUPPORT), UNAVAILABLE)
+            self.assertEqual(delivered, reopen(SUPPORT, provider()))
+
+    def test_changed_handle_or_assignment_consumes_the_checked_opening(self):
+        with _session() as (channel, _):
+            for other in (GUIDE_ONLY, PLATFORM, replace(SUPPORT, organization="Otra"), SUPPORT):
+                with self.subTest(other=other):
+                    handle = self.checked_opening(channel)
+                    supplied = "expired" if other == SUPPORT else handle
+                    self.assertEqual(_exchange(channel, "deliver", supplied, other), UNAVAILABLE)
+                    self.assertEqual(_exchange(channel, "deliver", handle, SUPPORT), UNAVAILABLE)
+            self.check_fresh_delivery(channel)
+
+    def test_authority_loss_after_check_requires_a_new_opening(self):
+        with _session() as (channel, worker):
+            old = self.checked_opening(channel)
+            worker.terminate()
+            worker.join(timeout=5)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
+            self.assertTrue(channel.closed)
+        with _session() as (channel, _):
+            new = self.checked_opening(channel)
+            self.assertNotEqual(new, old)
+            self.assertEqual(_exchange(channel, "deliver", old, SUPPORT), UNAVAILABLE)
+            self.assertEqual(_exchange(channel, "deliver", new, SUPPORT), UNAVAILABLE)
+            self.check_fresh_delivery(channel)
 
     def test_only_the_current_report_crosses_once(self):
         with _session() as (channel, _):
