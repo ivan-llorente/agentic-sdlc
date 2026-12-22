@@ -404,6 +404,23 @@ El ensayo mantiene una autoridad local fuera de la restauración, en otra base S
 
 Se presupone que todas las ejecuciones pasan por esta autoridad desde la reserva inicial y que conserva sus revisiones y revocaciones. Restaurar también la autoridad puede ocultar el efecto. El ensayo cubre caídas de procesos en puntos concretos y restauraciones entre peticiones con los archivos cerrados. No cubre fallos de disco, manipulación de datos, servicios externos ni garantías distribuidas.
 
+### Cuando también se restaura la autoridad
+
+Si no puedes acreditar que la autoridad conserva su estado vigente, **detén la operación y concilia el resultado antes de repetirla o confirmarla**. Conserva la clave original. Pide al responsable del destino que compruebe el permiso actual y el efecto por una vía independiente. Si queda alguna duda, mantén `unknown`.
+
+Ejecuta `python3 -B -m unittest -v test_contract_joint_restore.AuthorityLoss`. El banco parte de la misma reserva en dos directorios y pierde la respuesta en ambos.
+
+| Caída | Efectos observados por la prueba | Informe antes de restaurar la autoridad | Tras restaurar los tres archivos sin garantía de vigencia |
+|---|---:|---|---|
+| Antes del efecto | 0 | `in_flight` | `unknown` |
+| Tras registrar el efecto | 1 | `applied` | `unknown` |
+
+Las tres bases restauradas coinciden byte por byte en ambos casos. Si el host confiara en la autoridad restaurada, obtendría `pending` en los dos. El banco comprueba ese error solo en consulta. También demuestra que una copia con la confirmación puede ocultar una revocación posterior. El contador solo sirve para comprobar el ensayo.
+
+El host de prueba indica dónde abrir la autoridad cuando presupone que sobrevivió a la restauración. Sin esa garantía, el proceso carece de autoridad por defecto. El banco no detecta una restauración silenciosa ni autentica al host.
+
+Aquí termina el ensayo local. Otra copia expuesta a la misma restauración dejaría la misma duda. Para continuar, exige al integrador una garantía verificable fuera de esa restauración. El destino debe vincular la clave y la operación completa al efecto, conservar su resultado y las revocaciones, comprobar el permiso al consultar y al actuar y evitar duplicados incluso ante intentos simultáneos. Prueba con ese destino una respuesta perdida, una restauración y una revocación. Solo la ausencia explícita y vigente, sin otro intento en curso, permite considerar un reintento protegido con la misma clave.
+
 ### Límites del traductor
 
 - Lee de 1 a 16 archivos regulares declarados, cada uno de hasta 1 MiB, en un solo commit. Rutas relativas literales de hasta 140 caracteres. Perfil de hasta 64 KiB, catálogo de hasta 4 MiB y lote completo de hasta 64 KiB. No fragmentar el lote.
